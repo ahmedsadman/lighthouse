@@ -6,6 +6,7 @@ from lighthouse.sources.base import (
     FetchBatch,
     FetchContext,
     RawJob,
+    board_batch,
     fetch_boards,
     html_to_text,
     parse_iso,
@@ -17,6 +18,11 @@ from lighthouse.sources.http import get_json
 HOST = "boards-api.greenhouse.io"
 
 
+def _jobs_list(body: object) -> list | None:
+    jobs = body.get("jobs") if isinstance(body, dict) else None
+    return jobs if isinstance(jobs, list) else None
+
+
 class GreenhouseSource:
     name = "greenhouse"
 
@@ -26,16 +32,7 @@ class GreenhouseSource:
     async def _fetch_board(self, ctx: FetchContext, board: BoardRef) -> FetchBatch:
         url = f"https://{HOST}/v1/boards/{board.slug}/jobs?content=true"
         status, body = await get_json(ctx.http, HOST, url)
-        if body is None:
-            return FetchBatch(self.name, board_id=board.id, status=status, error=f"HTTP {status}")
-        if not isinstance(body, dict) or not isinstance(body.get("jobs"), list):
-            return FetchBatch(self.name, board_id=board.id, status=status, error="unexpected response shape")
-        jobs: dict[str, RawJob] = {}
-        for item in body["jobs"]:
-            job = self._parse(item, board, ctx)
-            if job is not None:
-                jobs.setdefault(job.source_job_id, job)
-        return FetchBatch(self.name, list(jobs.values()), board_id=board.id, complete=True, status=200)
+        return board_batch(self.name, board, status, body, _jobs_list, lambda item: self._parse(item, board, ctx))
 
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):

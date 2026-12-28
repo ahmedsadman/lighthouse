@@ -6,6 +6,7 @@ from lighthouse.sources.base import (
     FetchBatch,
     FetchContext,
     RawJob,
+    board_batch,
     clean_posted_at,
     fetch_boards,
     html_to_text,
@@ -40,17 +41,14 @@ class LeverSource:
             status, body = await self._get(ctx, board, "eu")
             if body is not None:
                 detected = "eu"
-        if body is None:
-            return FetchBatch(self.name, board_id=board.id, status=status, error=f"HTTP {status}")
-        if not isinstance(body, list):
-            return FetchBatch(self.name, board_id=board.id, status=status, error="unexpected response shape")
-        jobs: dict[str, RawJob] = {}
-        for item in body:
-            job = self._parse(item, board, ctx)
-            if job is not None:
-                jobs.setdefault(job.source_job_id, job)
-        return FetchBatch(
-            self.name, list(jobs.values()), board_id=board.id, complete=True, status=200, detected_host=detected
+        return board_batch(
+            self.name,
+            board,
+            status,
+            body,
+            lambda b: b if isinstance(b, list) else None,
+            lambda item: self._parse(item, board, ctx),
+            detected_host=detected,
         )
 
     @staticmethod
@@ -65,9 +63,9 @@ class LeverSource:
         if not (job_id and title and url):
             return None
         cats = item.get("categories") if isinstance(item.get("categories"), dict) else {}
-        location = str_or_none(cats.get("location"))
-        if location is None and isinstance(cats.get("allLocations"), list):
-            location = ", ".join(str(x) for x in cats["allLocations"] if x) or None
+        all_locs = cats.get("allLocations") if isinstance(cats.get("allLocations"), list) else []
+        locs = [s for s in (str_or_none(x) for x in [cats.get("location"), *all_locs]) if s]
+        location = "; ".join(dict.fromkeys(locs)) or None
         workplace = item.get("workplaceType")
         remote = workplace.lower() == "remote" if isinstance(workplace, str) and workplace else None
         return RawJob(
@@ -90,7 +88,7 @@ class LeverSource:
             parts = [plain.strip()]
         else:
             parts = [html_to_text(item["description"])] if isinstance(item.get("description"), str) else []
-        for entry in item.get("lists") or []:
+        for entry in item["lists"] if isinstance(item.get("lists"), list) else []:
             if not isinstance(entry, dict):
                 continue
             heading = str_or_none(entry.get("text"))

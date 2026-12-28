@@ -1,3 +1,5 @@
+import pytest
+import respx
 from sqlalchemy import select
 
 from lighthouse import cli
@@ -55,3 +57,20 @@ async def test_cli_add_board_is_manual_and_promotes_dataset_rows(engine):
         boards = await _boards(s)
     assert boards[("ashby", "acme")].origin == "manual"
     assert boards[("lever", "beta")].origin == "manual"
+
+
+async def test_cli_add_board_blank_slug_exits_cleanly(engine):
+    with pytest.raises(SystemExit) as exc:
+        await cli.run(["add-board", "ashby", "   "], engine)
+    assert "slug" in str(exc.value)
+
+
+async def test_cli_import_ats_unreadable_source_exits_cleanly(engine, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        await cli.run(["import-ats", str(tmp_path / "missing.csv")], engine)
+    assert "Could not read" in str(exc.value)
+    with respx.mock() as mock:
+        mock.get("https://example.com/boards.csv").respond(404)
+        with pytest.raises(SystemExit) as exc:
+            await cli.run(["import-ats", "https://example.com/boards.csv"], engine)
+    assert "Could not read" in str(exc.value)

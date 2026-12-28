@@ -26,7 +26,6 @@ ASHBY_URL = "https://api.ashbyhq.com/posting-api/job-board/openai"
 LEVER_URL = "https://api.lever.co/v0/postings/palantir"
 LEVER_EU_URL = "https://api.eu.lever.co/v0/postings/palantir"
 
-# (source, ats, slug, url, fixture, list-extractor, title key)
 CASES = {
     "greenhouse": dict(src=GreenhouseSource, slug="stripe", url=GH_URL, fixture="greenhouse_board.json"),
     "ashby": dict(src=AshbySource, slug="openai", url=ASHBY_URL, fixture="ashby_board.json"),
@@ -268,4 +267,73 @@ async def test_host_limiter_is_shared_per_host_and_bounded():
     assert host_limiter("h.example") is host_limiter("h.example")
     assert host_limiter("h.example") is not host_limiter("o.example")
     sem = host_limiter("h.example")
-    assert sem._value == 8
+    for _ in range(8):
+        await sem.acquire()
+    assert sem.locked()  # a 9th concurrent request would wait
+    for _ in range(8):
+        sem.release()
+
+
+@pytest.mark.parametrize("ats", CASES)
+async def test_invalid_json_and_unexpected_shape_are_incomplete(ats):
+    case = CASES[ats]
+    for kwargs in ({"content": b"<html>nope"}, {"json": {"unexpected": 1} if ats != "lever" else {"x": 1}}):
+        with respx.mock(assert_all_called=False) as mock:
+            mock.get(url__startswith=case["url"]).respond(200, **kwargs)
+            async with make_client() as client:
+                ctx = FetchContext(client, [BoardRef(1, ats, case["slug"], "global")], [], frozenset(), timedelta(days=1), NOW, "")
+                (batch,) = [b async for b in case["src"]().fetch(ctx)]
+        assert batch.complete is False and batch.error and batch.jobs == []
+
+
+async def test_unexpected_exception_in_one_board_does_not_lose_others(monkeypatch):
+    orig = GreenhouseSource._fetch_board
+
+    async def fetch_board(self, ctx, board):
+        if board.slug == "a":
+            raise TypeError("board-level failure")
+        return await orig(self, ctx, board)
+
+    monkeypatch.setattr(GreenhouseSource, "_fetch_board", fetch_board)
+    with respx.mock() as mock:
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(200, json=load("greenhouse_board.json"))
+        async with make_client() as client:
+            boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global")]
+            ctx = FetchContext(client, boards, [], frozenset(), timedelta(days=1), NOW, "")
+            batches = {b.board_id: b async for b in GreenhouseSource().fetch(ctx)}
+    assert not batches[1].complete and "TypeError" in batches[1].error
+    assert batches[2].complete and len(batches[2].jobs) == 3
+
+
+async def test_exploding_item_is_skipped_but_board_stays_complete():
+    body = load("lever_board.json")
+    body[1]["lists"] = 5  # malformed
+    body[2]["categories"] = "oops"
+    (batch,) = await run_source("lever", body=body)
+    assert batch.complete is True
+    assert body[0]["id"] in {j.source_job_id for j in batch.jobs}
+    assert len(batch.jobs) >= 2
+
+
+async def test_item_raising_in_parse_is_skipped(monkeypatch):
+    real = AshbySource._parse
+
+    def parse(self, item, board, ctx):
+        if isinstance(item, dict) and item.get("title") == "Research Engineer":
+            raise RuntimeError("boom")
+        return real(self, item, board, ctx)
+
+    monkeypatch.setattr(AshbySource, "_parse", parse)
+    (batch,) = await run_source("ashby")
+    assert batch.complete is True
+    assert [j.title for j in batch.jobs] == [
+        "Technical Program Manager, Compute Infrastructure",
+        "Researcher, Safety Training",
+    ]
+
+
+async def test_lever_location_joins_all_locations_deduped():
+    body = load("lever_board.json")
+    body[0]["categories"] = {"location": "London", "allLocations": ["London", "Paris", "Berlin"]}
+    (batch,) = await run_source("lever", body=body)
+    assert batch.jobs[0].location == "London; Paris; Berlin"

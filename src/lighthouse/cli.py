@@ -6,6 +6,8 @@ import io
 import sys
 from pathlib import Path
 
+import httpx
+
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -56,10 +58,17 @@ async def _read_dataset(source: str) -> str:
 async def _board_command(args, engine: AsyncEngine) -> None:
     async with make_session_factory(engine)() as db:
         if args.command == "import-ats":
-            rows = list(csv.DictReader(io.StringIO(await _read_dataset(args.source))))  # columns: ats, slug, ...
+            try:
+                text = await _read_dataset(args.source)
+            except (httpx.HTTPError, OSError, UnicodeDecodeError) as exc:
+                sys.exit(f"Could not read {args.source}: {exc}")
+            rows = list(csv.DictReader(io.StringIO(text)))  # columns: ats, slug, ...
             print(f"import-ats: {await import_ats(db, rows)} new boards ({len(rows)} rows read)")
         else:
-            await add_manual_board(db, args.ats, args.slug)
+            try:
+                await add_manual_board(db, args.ats, args.slug)
+            except ValueError as exc:
+                sys.exit(f"add-board: {exc}")
             print(f"add-board: {args.ats}/{args.slug} done")
 
 

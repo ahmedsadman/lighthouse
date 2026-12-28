@@ -1,6 +1,7 @@
 """Source framework: shared job/batch types, HTML cleanup and lookback filtering."""
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,8 @@ from typing import Protocol
 
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+log = logging.getLogger(__name__)
 
 _BLOCK_TAGS = ("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "blockquote", "section", "pre")
 
@@ -115,6 +118,39 @@ def str_or_none(value: object) -> str | None:
     return None
 
 
+def board_batch(
+    source: str,
+    board: BoardRef,
+    status: int,
+    body: object | None,
+    extract: Callable[[object], list | None],
+    parse: Callable[[object], RawJob | None],
+    detected_host: str | None = None,
+) -> FetchBatch:
+    """Turn one board response into a FetchBatch.
+
+    Non-200 / unparseable bodies give an incomplete batch. Items that fail to parse (or raise) are skipped
+    individually; duplicate ids keep the first occurrence.
+    """
+    if body is None:
+        return FetchBatch(source, board_id=board.id, status=status, error=f"HTTP {status}")
+    items = extract(body)
+    if items is None:
+        return FetchBatch(source, board_id=board.id, status=status, error="unexpected response shape")
+    jobs: dict[str, RawJob] = {}
+    for item in items:
+        try:
+            job = parse(item)
+        except Exception as exc:
+            log.debug("%s board %s: skipping unparseable item: %r", source, board.slug, exc)
+            continue
+        if job is not None:
+            jobs.setdefault(job.source_job_id, job)
+    return FetchBatch(
+        source, list(jobs.values()), board_id=board.id, complete=True, status=status, detected_host=detected_host
+    )
+
+
 async def fetch_boards(
     ctx: FetchContext, ats: str, fetch_one: Callable[[FetchContext, BoardRef], Awaitable[FetchBatch]]
 ) -> AsyncIterator[FetchBatch]:
@@ -127,7 +163,8 @@ async def fetch_boards(
     async def guarded(board: BoardRef) -> FetchBatch:
         try:
             return await fetch_one(ctx, board)
-        except (httpx.HTTPError, ValueError) as exc:
+        except Exception as exc:  # a broken board must never abort the others
+            log.warning("%s board %s failed: %r", ats, board.slug, exc)
             return FetchBatch(source=ats, board_id=board.id, error=f"{type(exc).__name__}: {exc}")
 
     tasks = [asyncio.ensure_future(guarded(b)) for b in boards]
