@@ -548,3 +548,199 @@ async def test_gate_failed_job_skipped_and_not_regated(engine, session, fixed_no
     report = await run_once(engine, session, [src], llm)
     assert calls == [] and llm.calls == 0 and report.details["funnel"]["unchanged"] == 1
     assert (await job_by_sid(session, "1")).cls_status == "skipped"
+
+
+# ─── Known unchanged jobs reach newly matching users (no LLM) ───────────
+
+
+async def user_job_count(db) -> int:
+    return await db.scalar(select(func.count()).select_from(UserJob))
+
+
+async def test_user_approved_later_receives_existing_classified_job(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN, NURSE])])
+    await run_once(engine, session, [src], FakeLLM())
+    late = await add_user(session, "d@x", "pending", "Backend Engineer", [("DE", "Berlin")], residence="BD")
+    fixed_now.advance(days=1)
+    await run_once(engine, session, [src], FakeLLM())
+    assert await user_jobs(session, late) == set()  # still pending: runs ignore the user
+    user = await session.get(User, late)
+    user.status = "approved"
+    await session.commit()
+    fixed_now.advance(days=1)
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert llm.calls == 0
+    assert await user_jobs(session, late) == {"Backend Engineer (Berlin)"}
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer (Berlin)"}
+    assert report.details["funnel"]["new_user_rows"] == 1 and report.details["funnel"]["unchanged"] == 2
+    row = (await session.execute(select(UserJob).where(UserJob.user_id == late))).scalar_one()
+    assert (row.match_kind, row.run_id) == ("relocation", report.run_id)
+    # nothing new on the next run: no duplicate rows
+    before = await user_job_count(session)
+    again = await run_once(engine, session, [src], FakeLLM())
+    assert await user_job_count(session) == before and again.details["funnel"]["new_user_rows"] == 0
+
+
+async def test_existing_user_adding_title_receives_classified_jobs(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN, NURSE])])
+    await run_once(engine, session, [src], FakeLLM())
+    st = SearchTitle(user_id=users["A"], title="Registered Nurse")
+    session.add(st)
+    await session.flush()
+    session.add(TitleChip(title_id=st.id, chip="nurse xyzzy", chip_normalized="nurse xyzzy", origin="llm"))
+    await session.commit()
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    assert llm.calls == 0
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer (Berlin)", "Registered Nurse"}
+    assert await user_jobs(session, users["B"]) == {"Registered Nurse"}
+    assert await user_job_count(session) == 3
+
+
+async def test_unchanged_duplicate_delivers_its_original(engine, session, fixed_now, users):
+    gh = raw("g1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship offered.")
+    hi = raw("h1", "Backend Engineer", "Berlin, Germany", "We sponsor visas.", source="himalayas")
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [gh])]),
+                                     FakeSource("himalayas", [FetchBatch("himalayas", [hi])])], FakeLLM())
+    late = await add_user(session, "d@x", "approved", "Backend Engineer", [("DE", None)], residence="BD")
+    llm = FakeLLM()
+    await run_once(engine, session, [FakeSource("himalayas", [FetchBatch("himalayas", [hi])])], llm)
+    original = await job_by_sid(session, "g1")
+    rows = (await session.execute(select(UserJob.job_id).where(UserJob.user_id == late))).scalars().all()
+    assert llm.calls == 0 and rows == [original.id]
+
+
+async def test_unchanged_skipped_job_stays_skipped_for_new_user(engine, session, fixed_now, users):
+    plain = raw("1", "Backend Engineer (Berlin)", "Berlin, Germany", "Great team, nice office.")
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [plain])])
+    await run_once(engine, session, [src], FakeLLM())
+    await add_user(session, "d@x", "approved", "Backend Engineer", [("DE", None)], residence="BD")
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    assert llm.calls == 0 and await user_job_count(session) == 0
+    assert (await job_by_sid(session, "1")).cls_status == "skipped"
+
+
+# ─── Arbeitnow visa tag observed later ──────────────────────────────────
+
+
+def no_support_cls() -> Classification:
+    return Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Backend Engineer"],
+                          locations=[Loc(city="Berlin", country="DE")], work_mode="onsite",
+                          employment_type="full_time")
+
+
+async def test_visa_tag_added_later_is_merged_and_delivered(engine, session, fixed_now, users):
+    untagged = raw("an1", "Backend Engineer", "Berlin", "Relocation package offered.", source="arbeitnow")
+    await run_once(engine, session, [FakeSource("arbeitnow", [FetchBatch("arbeitnow", [untagged])])],
+                   FakeLLM(script=[no_support_cls()]))
+    assert await user_jobs(session, users["A"]) == set()
+    tagged = raw("an1", "Backend Engineer", "Berlin", "Relocation package offered.", source="arbeitnow",
+                 tags=("arbeitnow_visa",))
+    llm = FakeLLM()
+    await run_once(engine, session, [FakeSource("arbeitnow", [FetchBatch("arbeitnow", [tagged])])], llm)
+    job = await job_by_sid(session, "an1", "arbeitnow")
+    assert llm.calls == 0 and job.source_tags == ["arbeitnow_visa"]
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer"}
+
+
+async def test_visa_tag_added_later_regates_gate_failed_job(engine, session, fixed_now, users):
+    untagged = raw("an2", "Backend Engineer", "Berlin", "Great team.", source="arbeitnow")
+    src1 = FakeSource("arbeitnow", [FetchBatch("arbeitnow", [untagged])])
+    await run_once(engine, session, [src1], FakeLLM())
+    assert (await job_by_sid(session, "an2", "arbeitnow")).cls_status == "skipped"
+    tagged = raw("an2", "Backend Engineer", "Berlin", "Great team.", source="arbeitnow", tags=("arbeitnow_visa",))
+    llm = FakeLLM(script=[no_support_cls()])
+    await run_once(engine, session, [FakeSource("arbeitnow", [FetchBatch("arbeitnow", [tagged])])], llm)
+    job = await job_by_sid(session, "an2", "arbeitnow")
+    assert llm.calls == 1 and (job.gate_status, job.cls_status) == ("passed", "done")
+    assert job.gate_paths == ["relocation"]
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer"}
+
+
+# ─── Same-board postings are distinct openings ──────────────────────────
+
+
+async def test_same_source_identical_postings_both_classified(engine, session, fixed_now, users):
+    one = raw("s1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship.")
+    two = raw("s2", "Backend Engineer", "Berlin, Germany", "Visa sponsorship, team two.")
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [one, two])])], llm)
+    assert llm.calls == 2 and report.details["funnel"]["dup_reused"] == 0
+    a, b = await job_by_sid(session, "s1"), await job_by_sid(session, "s2")
+    assert a.duplicate_of is None and b.duplicate_of is None
+    rows = set((await session.execute(select(UserJob.job_id).where(UserJob.user_id == users["A"]))).scalars())
+    assert rows == {a.id, b.id}
+
+
+async def test_same_source_posting_in_later_run_not_merged(engine, session, fixed_now, users):
+    one = raw("s1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship.")
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [one])])], FakeLLM())
+    two = raw("s2", "Backend Engineer", "Berlin, Germany", "Visa sponsorship, team two.")
+    llm = FakeLLM()
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [one, two])])], llm)
+    assert llm.calls == 1 and (await job_by_sid(session, "s2")).duplicate_of is None
+    assert await user_job_count(session) == 2
+
+
+async def test_two_same_source_postings_not_merged_into_other_source(engine, session, fixed_now, users):
+    hi = raw("h1", "Backend Engineer", "Berlin, Germany", "We sponsor visas.", source="himalayas")
+    await run_once(engine, session, [FakeSource("himalayas", [FetchBatch("himalayas", [hi])])], FakeLLM())
+    one = raw("s1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship.")
+    two = raw("s2", "Backend Engineer", "Berlin, Germany", "Visa sponsorship, team two.")
+    llm = FakeLLM()
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [one, two])])], llm)
+    assert llm.calls == 2  # ambiguous: which one is the repost? classify both (duplicates over misses)
+    assert (await job_by_sid(session, "s1")).duplicate_of is None
+    assert (await job_by_sid(session, "s2")).duplicate_of is None
+
+
+# ─── Ingestion hygiene ──────────────────────────────────────────────────
+
+
+async def test_non_http_urls_skipped_and_board_not_closed(engine, session, fixed_now, users):
+    board = AtsBoard(ats="greenhouse", slug="kestrel", origin="manual")
+    session.add(board)
+    await session.commit()
+    good = raw("k1", "Backend Engineer A", "Berlin, Germany", "Visa sponsorship.", board=board.id)
+    other = raw("k2", "Backend Engineer B", "Berlin, Germany", "Visa sponsorship.", board=board.id)
+    await run_once(engine, session, [FakeSource("greenhouse", [
+        FetchBatch("greenhouse", [good, other], board_id=board.id, complete=True)])], FakeLLM())
+    bad = RawJob("greenhouse", "k3", "javascript:alert(1)", "Backend Engineer C", "Kestrel Pay", "Berlin, Germany",
+                 "Visa sponsorship.", None, None, (), board.id)
+    mail = RawJob("greenhouse", "k4", "mailto:jobs@kestrel.example", "Backend Engineer D", "Kestrel Pay",
+                  "Berlin, Germany", "Visa sponsorship.", None, None, (), board.id)
+    fixed_now.advance(days=1)
+    await run_once(engine, session, [FakeSource("greenhouse", [
+        FetchBatch("greenhouse", [good, bad, mail], board_id=board.id, complete=True)])], FakeLLM())
+    stored = set((await session.execute(select(Job.source_job_id))).scalars())
+    assert stored == {"k1", "k2"}
+    assert (await job_by_sid(session, "k2")).closed_at is None  # batch had skipped items: no closure
+
+
+async def test_gate_commits_in_chunks(monkeypatch):
+    from lighthouse.matching.index import build_index
+    from lighthouse.pipeline import run_stages
+    from lighthouse.pipeline.eligibility import UserProfile
+
+    class CountingDB:
+        def __init__(self):
+            self.commits = 0
+            self.executes = 0
+
+        async def execute(self, stmt):
+            self.executes += 1
+
+        async def commit(self):
+            self.commits += 1
+
+    monkeypatch.setattr(run_stages, "GATE_COMMIT_EVERY", 2)
+    idx = run_stages.Indexes(build_index([], {}), {1: UserProfile(1, None, None, frozenset(), ())}, [],
+                             frozenset(), [])
+    cands = [run_stages.Candidate(i, "greenhouse", "Backend Engineer", None, "Remote", True, (), "h", None,
+                                  "pending", {1}, _description="Remote") for i in range(5)]
+    db = CountingDB()
+    ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
+    passed = await run_stages.gate_candidates(db, ctx, idx, cands)
+    assert len(passed) == 5 and db.executes == 5 and db.commits == 3

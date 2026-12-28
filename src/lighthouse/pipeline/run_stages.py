@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 CLASSIFY_CONCURRENCY = 4
 MAX_CLS_ATTEMPTS = 3
 HEARTBEAT_SECONDS = 30
+GATE_COMMIT_EVERY = 500  # short write transactions while the gate's regex work runs
+
+# Source tags that change gate/eligibility outcomes; seeing one added to a known job re-evaluates it.
+ELIGIBILITY_TAGS = frozenset({"arbeitnow_visa"})
 
 FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried", "gate_passed", "classified",
                "dup_reused", "new_user_rows", "users_with_new")
@@ -110,6 +114,10 @@ def _owners(source: str, title: str, description: Callable[[], str], index: Titl
     """Approved users whose titles match. HN comments are matched on their full text (several roles per post)."""
     text = description() if source == "hn" else title
     return {user_id for user_id, _ in match_title(text, index)}
+
+
+def _is_http_url(url: str | None) -> bool:
+    return bool(url) and url.strip().lower().startswith(("http://", "https://"))
 
 
 def _chunks(items: list, size: int = CHUNK):
@@ -242,7 +250,11 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     ctx.word_counts.update(count_words(j.title for j in batch.jobs))
 
     jobs: list[RawJob] = []
+    skipped_urls = 0
     for job in batch.jobs:
+        if not _is_http_url(job.url):  # never store links users cannot safely open
+            skipped_urls += 1
+            continue
         key = (job.source, job.source_job_id)
         if key not in seen:  # the same posting twice in one run is processed once
             seen.add(key)
@@ -252,6 +264,7 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     purged = await purged_keys(db, [k for k in keys if k not in known])
 
     touch: list[int] = []
+    unchanged_known: dict[int, RawJob] = {}
     store: list[RawJob] = []
     matched: dict[tuple[str, str], set[int]] = {}
     for job, key in zip(jobs, keys, strict=True):
@@ -261,8 +274,10 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
             job_id, old_hash = known[key]
             unchanged = old_hash == content_hash(job)
             if unchanged or not within_lookback(job, ctx.now, lookback):
-                touch.append(job_id)  # still listed: keep it open (closure), nothing else to do
-                ctx.funnel["unchanged"] += unchanged
+                touch.append(job_id)  # still listed: keep it open (closure)
+                if unchanged:
+                    ctx.funnel["unchanged"] += 1
+                    unchanged_known[job_id] = job
                 continue
         elif not within_lookback(job, ctx.now, lookback):
             continue
@@ -281,6 +296,9 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
 
     if touch:
         await touch_seen(db, touch, ctx.now)
+    if unchanged_known:
+        for c in await _refresh_known(db, ctx, idx, unchanged_known):
+            candidates[c.job_id] = c
     ids = await upsert_jobs(db, store, ctx.now) if store else {}
     for job in store:
         key = (job.source, job.source_job_id)
@@ -290,8 +308,41 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
                 job_id, job.source, job.title, job.company, job.location, job.remote_flag, job.tags,
                 content_hash(job), dedup_key(job.company, job.title, job.location), "pending", matched[key],
                 _description=job.description)
-    if batch.complete and batch.board_id is not None:
+    if batch.complete and batch.board_id is not None and not skipped_urls:
         ctx.complete_boards.append(batch.board_id)
+
+
+async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
+                         seen: dict[int, RawJob]) -> list[Candidate]:
+    """Known, unchanged jobs: merge newly observed source tags, deliver classified jobs to title-matched users
+    who have no row yet (users approved or titles added since; no LLM), and return gate-failed jobs that gained
+    an eligibility tag as candidates to re-gate. Pending jobs are retried by `load_pending`."""
+    owners = {job_id: _owners(j.source, j.title, lambda j=j: j.description, idx.titles) for job_id, j in seen.items()}
+    wanted = [job_id for job_id, j in seen.items() if owners[job_id] or j.tags]
+    regate: list[Candidate] = []
+    deliver: dict[int, set[int]] = {}
+    for chunk in _chunks(wanted):
+        rows = await db.execute(
+            select(Job.id, Job.cls_status, Job.gate_status, Job.duplicate_of, Job.source_tags, Job.dedup_key,
+                   Job.content_hash).where(Job.id.in_(chunk)))
+        for job_id, cls_status, gate_status, duplicate_of, stored_tags, dkey, chash in rows:
+            job, users = seen[job_id], owners[job_id]
+            added = [t for t in job.tags if t not in (stored_tags or ())]
+            if added:
+                await db.execute(update(Job).where(Job.id == job_id).values(source_tags=[*(stored_tags or ()), *added]))
+            if not users:
+                continue
+            if cls_status == "done":
+                deliver[job_id] = users
+            elif gate_status == "failed" and ELIGIBILITY_TAGS.intersection(added):
+                await db.execute(update(Job).where(Job.id == job_id).values(
+                    gate_status="pending", gate_paths=[], cls_status="pending"))
+                regate.append(Candidate(job_id, job.source, job.title, job.company, job.location, job.remote_flag,
+                                        (*(stored_tags or ()), *added), chash, dkey, "pending", users,
+                                        _description=job.description))
+    await _deliver_known(db, ctx, idx, deliver)
+    await db.commit()
+    return regate
 
 
 async def load_pending(db: AsyncSession, ctx: RunContext, idx: Indexes, exclude: set[int]) -> list[Candidate]:
@@ -322,7 +373,9 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
                           candidates: list[Candidate]) -> list[Candidate]:
     """Candidates passing the pre-filter for some title-matched user and the keyword gate (stored on the job)."""
     passed: list[Candidate] = []
-    for c in candidates:
+    for n, c in enumerate(candidates, 1):
+        if n % GATE_COMMIT_EVERY == 0:
+            await db.commit()
         remote = bool(c.remote_flag) or looks_remote(f"{c.title}\n{c.location or ''}\n{c.description}")
         if not any(location_prefilter(c.location, remote, idx.profiles[u]) for u in c.users):
             continue  # stays pending: a later run may have a user it fits
@@ -343,26 +396,38 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
 # ─── 10. Cross-source dedup ─────────────────────────────────────────────
 
 
+def _ambiguous(candidates: list[Candidate]) -> set[tuple[str, str]]:
+    """(dedup key, source) pairs held by several candidates: distinct openings on one board, never merged."""
+    counts = Counter((c.dedup_key, c.source) for c in candidates if c.dedup_key)
+    return {pair for pair, n in counts.items() if n > 1}
+
+
 async def reuse_duplicates(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: list[Candidate]) -> set[int]:
-    """Copy an already classified original's facts onto candidates with the same dedup key, delivering the
-    original in the same commit. Returns the reused candidates' ids."""
+    """Copy an already classified original's facts onto candidates with the same dedup key from another source,
+    delivering the original in the same commit. Returns the reused candidates' ids.
+
+    Only cross-source pairs are duplicates (spec 10.2): two postings on the same board are distinct openings.
+    """
+    ambiguous = _ambiguous(candidates)
     keys = sorted({c.dedup_key for c in candidates if c.dedup_key})
-    originals: dict[str, tuple] = {}
+    originals: dict[str, list[tuple]] = {}
     cols = [getattr(Job, name) for name in CLS_FACTS]
     for chunk in _chunks(keys):
         rows = await db.execute(
-            select(Job.id, Job.dedup_key, *cols)
+            select(Job.id, Job.dedup_key, Job.source, *cols)
             .where(Job.dedup_key.in_(chunk), Job.cls_status == "done", Job.duplicate_of.is_(None))
             .order_by(Job.id)
         )
         for row in rows:
-            originals.setdefault(row[1], row)
+            originals.setdefault(row[1], []).append(row)
     reused: set[int] = set()
     for c in candidates:
-        orig = originals.get(c.dedup_key)
-        if orig is None or orig[0] == c.job_id:
+        if (c.dedup_key, c.source) in ambiguous:
             continue
-        values = dict(zip(CLS_FACTS, orig[2:], strict=True)) | {
+        orig = next((o for o in originals.get(c.dedup_key, ()) if o[2] != c.source and o[0] != c.job_id), None)
+        if orig is None:
+            continue
+        values = dict(zip(CLS_FACTS, orig[3:], strict=True)) | {
             "duplicate_of": orig[0], "cls_status": "done", "cls_content_hash": c.content_hash,
             "classified_at": ctx.now, "cls_error": None,
         }
@@ -375,16 +440,20 @@ async def reuse_duplicates(db: AsyncSession, ctx: RunContext, idx: Indexes, cand
 
 
 def split_primaries(candidates: list[Candidate]) -> tuple[list[Candidate], list[Candidate]]:
-    """One job per dedup key is classified (lowest id); the others copy its result afterwards."""
-    primaries: dict[object, Candidate] = {}
+    """Jobs to classify, and followers that copy a primary's result afterwards. A follower shares its dedup key
+    with a lower-id primary from another source; same-source postings (distinct openings) are all primaries."""
+    ambiguous = _ambiguous(candidates)
+    groups: dict[str, list[Candidate]] = {}
+    primaries: list[Candidate] = []
     followers: list[Candidate] = []
     for c in sorted(candidates, key=lambda c: c.job_id):
-        group = c.dedup_key or ("id", c.job_id)
-        if group in primaries:
+        group = groups.setdefault(c.dedup_key, []) if c.dedup_key else []
+        if (c.dedup_key, c.source) not in ambiguous and any(p.source != c.source for p in group):
             followers.append(c)
         else:
-            primaries[group] = c
-    return list(primaries.values()), followers
+            primaries.append(c)
+            group.append(c)
+    return primaries, followers
 
 
 # ─── 11. Classify ───────────────────────────────────────────────────────
@@ -487,16 +556,10 @@ async def pending_count(db: AsyncSession, candidates: list[Candidate]) -> int:
 # ─── 12. Per-user eligibility → user_jobs ───────────────────────────────
 
 
-async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate) -> None:
-    """Add user_jobs rows for title-matched users the just-classified job is eligible for. Does not commit:
-    callers commit together with the classification, so a crash can never leave a `done` job undelivered.
-
-    Duplicates never get rows: their original is delivered instead. Existing rows are kept (permanent log).
-    """
-    cols = [getattr(Job, name) for name in CLS_FACTS]
-    row = (await db.execute(select(Job.id, Job.duplicate_of, Job.source_tags, *cols).where(Job.id == c.job_id))).one()
+def _classified(row: Sequence) -> ClassifiedJob:
+    """`row` = (id, duplicate_of, source_tags, *CLS_FACTS)."""
     facts = dict(zip(CLS_FACTS, row[3:], strict=True))
-    job = ClassifiedJob(
+    return ClassifiedJob(
         relocation_support=facts["relocation_support"],
         visa_sponsorship=facts["visa_sponsorship"],
         work_auth_requirements=facts["work_auth_requirements"] or [],
@@ -506,19 +569,61 @@ async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candid
         locations=facts["locations"] or [],
         source_tags=tuple(row[2] or ()),
     )
-    target = row[1] or row[0]
-    existing = set((await db.execute(select(UserJob.user_id).where(UserJob.job_id == target))).scalars())
-    new = []
-    for user_id in sorted(c.users - existing):
+
+
+def _new_rows(ctx: RunContext, idx: Indexes, job: ClassifiedJob, target: int, users: set[int]) -> list[dict]:
+    rows = []
+    for user_id in sorted(users):
         result = evaluate(job, idx.profiles[user_id], ctx.now)
         if result is not None:
-            new.append({"user_id": user_id, "job_id": target, "match_kind": result.match_kind,
-                        "remote_label": result.remote_label, "run_id": ctx.run_id, "first_shown_at": ctx.now})
+            rows.append({"user_id": user_id, "job_id": target, "match_kind": result.match_kind,
+                         "remote_label": result.remote_label, "run_id": ctx.run_id, "first_shown_at": ctx.now})
+    return rows
+
+
+async def _insert_rows(db: AsyncSession, ctx: RunContext, new: list[dict]) -> None:
     if new:
         await db.execute(insert(UserJob), new)
         ctx.funnel["new_user_rows"] += len(new)
         ctx.users_with_new.update(r["user_id"] for r in new)
         ctx.funnel["users_with_new"] = len(ctx.users_with_new)
+
+
+_DELIVERY_COLS = (Job.id, Job.duplicate_of, Job.source_tags, *(getattr(Job, name) for name in CLS_FACTS))
+
+
+async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate) -> None:
+    """Add user_jobs rows for title-matched users the just-classified job is eligible for. Does not commit:
+    callers commit together with the classification, so a crash can never leave a `done` job undelivered.
+
+    Duplicates never get rows: their original is delivered instead. Existing rows are kept (permanent log).
+    """
+    row = (await db.execute(select(*_DELIVERY_COLS).where(Job.id == c.job_id))).one()
+    target = row[1] or row[0]
+    existing = set((await db.execute(select(UserJob.user_id).where(UserJob.job_id == target))).scalars())
+    await _insert_rows(db, ctx, _new_rows(ctx, idx, _classified(row), target, c.users - existing))
+
+
+async def _deliver_known(db: AsyncSession, ctx: RunContext, idx: Indexes, owners: dict[int, set[int]]) -> None:
+    """Batch form of `deliver_job` for already classified jobs: one query for facts and one for existing rows
+    per chunk. Does not commit."""
+    for chunk in _chunks(sorted(owners)):
+        rows = (await db.execute(select(*_DELIVERY_COLS).where(Job.id.in_(chunk)))).all()
+        targets = {row[1] or row[0] for row in rows}
+        existing: dict[int, set[int]] = {}
+        for user_id, job_id in await db.execute(
+            select(UserJob.user_id, UserJob.job_id).where(UserJob.job_id.in_(targets))
+        ):
+            existing.setdefault(job_id, set()).add(user_id)
+        new: list[dict] = []
+        for row in rows:
+            target = row[1] or row[0]
+            missing = owners[row[0]] - existing.setdefault(target, set())
+            if missing:
+                added = _new_rows(ctx, idx, _classified(row), target, missing)
+                existing[target].update(r["user_id"] for r in added)
+                new += added
+        await _insert_rows(db, ctx, new)
 
 
 # ─── 13. Closure ────────────────────────────────────────────────────────

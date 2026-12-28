@@ -188,7 +188,7 @@ def test_prefilter():
     assert location_prefilter("Deutschland", False, U)
     assert location_prefilter("Amsterdam, Netherlands", False, U)
     assert location_prefilter("Berlin", False, U)
-    assert not location_prefilter("Germanyville", False, U)
+    assert location_prefilter("Germanyville", False, U)  # names no known country: doubt -> keep
 
 
 def test_unknown_residence_known_timezone_uses_overlap():
@@ -219,3 +219,105 @@ def test_prefilter_alias_and_accented_city():
     assert location_prefilter("London, UK", False, gb)
     ch = UserProfile(13, None, None, frozenset(), (("CH", "Zürich"),))
     assert location_prefilter("Zurich", False, ch)
+
+
+# ─── Location pre-filter: reject only positive mentions of non-target countries ──
+
+DE_ONLY = UserProfile(20, "BD", None, frozenset({"BD"}), (("DE", None),))
+US_ONLY = UserProfile(21, "BD", None, frozenset({"BD"}), (("US", None),))
+GB_ONLY = UserProfile(22, "BD", None, frozenset({"BD"}), (("GB", None),))
+
+
+@pytest.mark.parametrize("user, location", [
+    (DE_ONLY, "Berlin"),
+    (DE_ONLY, "München"),
+    (DE_ONLY, "Hamburg, DE"),
+    (US_ONLY, "San Francisco, CA"),
+    (US_ONLY, "New York, US"),
+    (US_ONLY, "Austin, TX, USA"),
+    (US_ONLY, "Seattle, U.S."),
+    (US_ONLY, "Newark, New Jersey"),
+    (US_ONLY, "Atlanta, Georgia"),
+    (US_ONLY, "Santa Fe, New Mexico"),
+    (GB_ONLY, "London"),
+    (GB_ONLY, "Manchester, UK"),
+    (GB_ONLY, "Edinburgh, U.K."),
+])
+def test_prefilter_keeps_city_only_and_target_country_locations(user, location):
+    assert location_prefilter(location, False, user)
+
+
+@pytest.mark.parametrize("user, location", [
+    (DE_ONLY, "Paris, France"),
+    (DE_ONLY, "Toronto, Canada"),
+    (US_ONLY, "London, UK"),
+    (US_ONLY, "Sydney, New South Wales, Australia"),
+    (GB_ONLY, "Madrid, Spain"),
+])
+def test_prefilter_rejects_only_named_non_target_countries(user, location):
+    assert not location_prefilter(location, False, user)
+
+
+def test_prefilter_two_letter_aliases_are_case_sensitive():
+    # "us" the pronoun names no country (so it passes for anyone); "US" the code names the United States
+    assert not location_prefilter("Join us in Paris, France", False, DE_ONLY)  # France named
+    assert location_prefilter("Work with us", False, DE_ONLY)
+    assert not location_prefilter("Boston, US", False, DE_ONLY)
+
+
+def test_prefilter_remote_still_passes():
+    assert location_prefilter("Paris, France", True, DE_ONLY)
+
+
+def test_prefilter_target_city_mentioned_with_other_country():
+    u = UserProfile(23, "BD", None, frozenset(), (("DE", "Munich"),))
+    assert location_prefilter("München or Zürich, Switzerland", False, u)
+    assert not location_prefilter("Zürich, Switzerland", False, u)
+
+
+# ─── Relocation location rules ──────────────────────────────────────────
+
+
+def test_remote_in_target_country_scope_counts_as_job_location():
+    j = remote_job("countries", ["DE"], locations=[], visa_sponsorship="yes")
+    assert evaluate(j, U, AT) == Eligibility("relocation", None)
+
+
+def test_remote_scope_countries_ignored_when_not_remote():
+    j = job(work_mode="onsite", remote_scope_type="countries", remote_scope_values=["DE"], locations=[],
+            visa_sponsorship="yes")
+    assert evaluate(j, U, AT) is None
+
+
+@pytest.mark.parametrize("target, job_city", [
+    ("Frankfurt", "Frankfurt am Main"),
+    ("Frankfurt am Main", "Frankfurt"),
+    ("Munich", "München"),
+    ("München", "Munich"),
+    ("Cologne", "Köln"),
+    ("Vienna", "Wien"),
+    ("Zurich", "Zürich"),
+    ("Lisbon", "Lisboa"),
+    ("Prague", "Praha"),
+    ("Warsaw", "Warszawa"),
+    ("Rome", "Roma"),
+    ("Milan", "Milano"),
+    ("Florence", "Firenze"),
+    ("The Hague", "Den Haag"),
+    ("Brussels", "Bruxelles"),
+    ("Brussels", "Brussel"),
+    ("Gothenburg", "Göteborg"),
+    ("Copenhagen", "København"),
+    ("Naples", "Napoli"),
+    ("Geneva", "Genève"),
+])
+def test_relocation_city_matching_is_loose(target, job_city):
+    u = UserProfile(30, "BD", None, frozenset(), (("DE", target),))
+    j = job(locations=[{"city": job_city, "country": "DE"}], relocation_support=True)
+    assert evaluate(j, u, AT) == Eligibility("relocation", None)
+
+
+def test_relocation_different_city_still_hidden():
+    u = UserProfile(31, "BD", None, frozenset(), (("DE", "Munich"),))
+    j = job(locations=[{"city": "Frankfurt am Main", "country": "DE"}], relocation_support=True)
+    assert evaluate(j, u, AT) is None

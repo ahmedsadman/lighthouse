@@ -4,11 +4,9 @@ import re
 
 from lighthouse.matching.geo import fold
 
-# Ambiguous suffixes (co, company, as, se, sa) are only stripped when trailing,
-# and a name made only of suffixes falls back to itself.
-_LEGAL_SUFFIXES = frozenset(
-    "gmbh inc llc ltd limited bv ab ag sa sas srl plc oy as aps corp co company se".split()
-)
+# Unambiguous legal-form suffixes only (co, company, as, se, sa can be part of a name), stripped when
+# trailing; a name made only of suffixes falls back to itself.
+_LEGAL_SUFFIXES = frozenset("gmbh inc llc ltd limited bv ab ag sas srl plc oy aps corp".split())
 
 
 def _tokens(text: str) -> list[str]:

@@ -39,3 +39,13 @@ def test_dedup_seniority_and_level_distinguish():
 
 def test_dedup_suffix_only_company_falls_back():
     assert dedup_key("GmbH", "Dev", "Berlin") == "gmbh|dev|berlin"
+
+
+def test_dedup_ambiguous_suffixes_kept():
+    # "co", "company", "as", "se", "sa" can be part of a name: never stripped
+    assert dedup_key("Acme Co", "Dev", "Delft") != dedup_key("Acme", "Dev", "Delft")
+    assert dedup_key("The Trading Company", "Dev", "Delft") != dedup_key("The Trading", "Dev", "Delft")
+    assert dedup_key("Nordic AS", "Dev", "Oslo") != dedup_key("Nordic", "Dev", "Oslo")
+    assert dedup_key("Acme SE", "Dev", "Berlin") != dedup_key("Acme", "Dev", "Berlin")
+    assert dedup_key("Acme SA", "Dev", "Madrid") != dedup_key("Acme", "Dev", "Madrid")
+    assert dedup_key("Acme GmbH", "Dev", "Berlin") == dedup_key("Acme", "Dev", "Berlin")

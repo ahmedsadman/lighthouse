@@ -64,3 +64,27 @@ def test_utc_offset():
 def test_egypt_middle_east_and_no_oz_alias():
     assert {"africa", "emea", "middle_east"} <= geo.regions_of("EG")
     assert "Oz" not in geo.country_names("AU")
+
+
+def test_us_uk_aliases():
+    assert {"US", "USA", "U.S."} <= set(geo.country_names("US"))
+    assert {"UK", "U.K."} <= set(geo.country_names("GB"))
+
+
+def test_countries_in():
+    assert geo.countries_in("Berlin, Germany") == {"DE"}
+    assert geo.countries_in("New York, US") == {"US"}
+    assert geo.countries_in("talk to us") == set()
+    assert geo.countries_in("London, UK or Dublin, Ireland") == {"GB", "IE"}
+    assert geo.countries_in("Belfast, Northern Ireland") == {"GB"}
+    assert geo.countries_in("Berlin") == set()
+    assert geo.countries_in("Newark, New Jersey") == set()
+    assert geo.countries_in("") == set()
+
+
+def test_same_city():
+    assert geo.same_city("Frankfurt", "Frankfurt am Main")
+    assert geo.same_city("Den Haag", "the hague")
+    assert geo.same_city("MUNCHEN", "Munich")
+    assert not geo.same_city("Hamburg", "Berlin")
+    assert set(geo.city_variants("Munich")) >= {"munich", "munchen", "muenchen"}

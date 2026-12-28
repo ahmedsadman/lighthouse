@@ -103,18 +103,24 @@ def remote_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str | N
         return "your_region" if not wanted or wanted & geo.regions_of(residence) else None
 
 
+def _job_locations(job: ClassifiedJob) -> list[dict]:
+    """Stated locations, plus the allowed countries of a remote job ("remote within Germany")."""
+    locations = list(job.locations)
+    if job.work_mode == "remote" and job.remote_scope_type == "countries":
+        locations += [{"city": None, "country": c} for c in job.remote_scope_values if isinstance(c, str)]
+    return locations
+
+
 def _location_matches(job: ClassifiedJob, user: UserProfile) -> bool:
-    for loc in job.locations:
+    for loc in _job_locations(job):
         country = _up(loc.get("country"))
         if not country:
             continue
-        job_city = geo.fold(loc["city"]) if loc.get("city") else None
+        job_city = loc.get("city") or None
         for target_country, target_city in user.targets:
             if _up(target_country) != country:
                 continue
-            if job_city is None or target_city is None:
-                return True
-            if geo.fold(target_city) == job_city:
+            if job_city is None or target_city is None or geo.same_city(target_city, job_city):
                 return True
     return False
 
@@ -143,13 +149,13 @@ def evaluate(job: ClassifiedJob, user: UserProfile, at: datetime) -> Eligibility
 
 
 def location_prefilter(location_raw: str | None, looks_remote: bool, user: UserProfile) -> bool:
-    """Cheap pre-LLM check: keep remote/unknown locations and target mentions."""
+    """Cheap pre-LLM check, loose on purpose (doubt -> keep). Rejects a non-remote job only when its location
+    names at least one known country, none of them a user target, and no target city is mentioned."""
     if looks_remote or not location_raw or not location_raw.strip():
         return True
-    names: list[str] = []
-    for country, city in user.targets:
-        names.extend(geo.country_names(country))
-        if city:
-            names.append(city)
-    pattern = geo.name_pattern(names)
+    named = geo.countries_in(location_raw)
+    if not named or named & {_up(country) for country, _ in user.targets}:
+        return True
+    cities = [v for _, city in user.targets if city for v in geo.city_variants(city)]
+    pattern = geo.name_pattern(cities)
     return bool(pattern and pattern.search(geo.fold(location_raw)))
