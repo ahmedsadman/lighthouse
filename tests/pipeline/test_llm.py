@@ -264,3 +264,85 @@ async def test_invalid_auth_requirement_is_dropped_not_fatal(client):
     respx.post(URL).mock(return_value=_resp(json.dumps(data)))
     c, _ = await client.classify(JOB)
     assert [r.value for r in c.work_authorization_requirements] == ["eu"]
+
+
+@respx.mock
+async def test_null_content_raises_job_error(client):
+    resp = httpx.Response(
+        200,
+        json={
+            "choices": [{"finish_reason": "length", "message": {"content": None}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        },
+    )
+    respx.post(URL).mock(return_value=resp)
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_non_dict_usage_gives_zero_usage(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION), usage="oops"))
+    _, usage = await client.classify(JOB)
+    assert usage == LLMUsage(0, 0, 0.0)
+
+
+@respx.mock
+async def test_unparseable_posted_date_becomes_none(client):
+    data = dict(CLASSIFICATION, posted_date="last Tuesday")
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert c.posted_date is None
+
+
+@respx.mock
+async def test_empty_typed_scope_is_unspecified_and_tz_normalized(client):
+    data = dict(CLASSIFICATION)
+    data["remote_scope"] = {"type": "countries", "countries": [], "regions": [], "timezones": []}
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert c.remote_scope.type == "unspecified"
+    data["remote_scope"] = {
+        "type": "timezones",
+        "countries": [],
+        "regions": [],
+        "timezones": [{"min": 3, "max": -1}],
+    }
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert c.remote_scope.values == [[-1, 3]]
+
+
+def test_bool_timezone_rejected():
+    with pytest.raises(ValueError):
+        Classification.model_validate(
+            dict(CLASSIFICATION, remote_scope={"type": "timezones", "values": [[True, 2]]})
+        )
+
+
+@respx.mock
+async def test_expand_title_filters_seniority_and_empty_raises(client):
+    respx.post(URL).mock(
+        return_value=_resp(json.dumps({"variants": ["Senior Developer", "web developer"]}))
+    )
+    out, _ = await client.expand_title("engineer")
+    assert out == ["web developer"]
+    respx.post(URL).mock(return_value=_resp(json.dumps({"variants": ["Lead Dev", ""]})))
+    with pytest.raises(LLMJobError):
+        await client.expand_title("engineer")
+
+
+@respx.mock
+async def test_expand_title_non_list_raises(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps({"variants": "developer"})))
+    with pytest.raises(LLMJobError):
+        await client.expand_title("engineer")
+
+
+@respx.mock
+async def test_description_is_fenced(client):
+    route = respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    await client.classify(JOB)
+    body = json.loads(route.calls[0].request.content)
+    assert "<job_description>" in body["messages"][-1]["content"]
+    assert "<job_description>" in body["messages"][0]["content"]
