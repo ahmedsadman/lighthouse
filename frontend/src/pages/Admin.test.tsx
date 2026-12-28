@@ -150,6 +150,29 @@ test("expanding run shows funnel numbers from details", async () => {
   expect(d.getByText("162,904")).toBeInTheDocument();
 });
 
+test("per-source table shows rate-limited board counts", async () => {
+  setup({
+    runs: () => [
+      run({
+        details: {
+          sources: {
+            greenhouse: { fetched: 900, new_or_changed: 10, matched: 2, errors: 3420, rate_limited: 3413, seconds: 4000 },
+            wwr: { fetched: 50, new_or_changed: 1, matched: 0, errors: 0, rate_limited: 0, seconds: 3 },
+          },
+        },
+      }),
+    ],
+  });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand run 10" }));
+  const table = within(document.querySelector("tr.detail table.mini") as HTMLElement);
+  expect(table.getByRole("columnheader", { name: "Rate-limited" })).toBeInTheDocument();
+  const gh = within(table.getByText("greenhouse").closest("tr") as HTMLElement);
+  expect(gh.getByText("3,413")).toBeInTheDocument();
+  const wwr = within(table.getByText("wwr").closest("tr") as HTMLElement);
+  expect(wwr.getAllByText("—").length).toBe(2); // no errors, no rate limits
+});
+
 test("company boards card shows active, discovered and the dataset change date", async () => {
   setup();
   await openRuns();

@@ -10,6 +10,7 @@ interface SourceStats {
   new_or_changed?: number;
   matched?: number;
   errors?: number;
+  rate_limited?: number;
   seconds?: number;
 }
 interface RunBoards {
@@ -163,6 +164,7 @@ function RunDetail({ run }: { run: Run }) {
                 <th>New/changed</th>
                 <th>Matched</th>
                 <th>Errors</th>
+                <th title="Boards still answering HTTP 429 after the retries">Rate-limited</th>
                 <th>Time</th>
               </tr>
             </thead>
@@ -173,7 +175,8 @@ function RunDetail({ run }: { run: Run }) {
                   <td class="mono">{num(s.fetched)}</td>
                   <td class="mono">{num(s.new_or_changed)}</td>
                   <td class="mono">{num(s.matched)}</td>
-                  <td class="mono">{s.errors ? s.errors : "—"}</td>
+                  <td class="mono">{s.errors ? num(s.errors) : "—"}</td>
+                  <td class="mono">{s.rate_limited ? num(s.rate_limited) : "—"}</td>
                   <td class="mono">{duration(s.seconds)}</td>
                 </tr>
               ))}

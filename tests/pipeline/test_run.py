@@ -175,7 +175,7 @@ async def test_only_needed_jobs_classified(engine, session, fixed_now, users):
     assert funnel == {"fetched": 5, "unchanged": 0, "new_or_changed": 5, "title_match": 3, "retried": 0,
                       "gate_passed": 2, "classified": 2, "dup_reused": 0, "new_user_rows": 2, "users_with_new": 2}
     assert report.details["sources"]["greenhouse"] | {"seconds": 0} == {
-        "fetched": 5, "new_or_changed": 5, "matched": 3, "errors": 0, "seconds": 0}
+        "fetched": 5, "new_or_changed": 5, "matched": 3, "errors": 0, "rate_limited": 0, "seconds": 0}
     assert (report.status, report.jobs_fetched, report.jobs_classified, report.error_summary) == ("ok", 5, 2, None)
     stored = set((await session.execute(select(Job.title_raw))).scalars())
     assert stored == {"Backend Engineer (Berlin)", "Backend Engineer (Paris)", "Registered Nurse"}
@@ -416,6 +416,27 @@ async def test_closure_only_for_complete_batches(engine, session, fixed_now, use
     assert (await job_by_sid(session, "o")).closed_at is None
     assert (await job_by_sid(session, "f", "wwr")).closed_at is None
     assert report.details["sources"]["greenhouse"]["errors"] == 1
+
+
+async def test_rate_limited_boards_are_counted_and_logged_once_per_source(engine, session, fixed_now, users,
+                                                                         caplog):
+    caplog.set_level(logging.DEBUG)
+    boards = [AtsBoard(ats="greenhouse", slug=f"b{i}", origin="manual") for i in range(4)]
+    session.add_all(boards)
+    await session.commit()
+    limited = [FetchBatch("greenhouse", board_id=b.id, status=429, error="HTTP 429") for b in boards[:3]]
+    src = FakeSource("greenhouse", [*limited, FetchBatch("greenhouse", board_id=boards[3].id, status=503,
+                                                         error="HTTP 503")])
+    report = await run_once(engine, session, [src, FakeSource("wwr", [FetchBatch("wwr", [])])], FakeLLM())
+    stats = report.details["sources"]
+    assert (stats["greenhouse"]["errors"], stats["greenhouse"]["rate_limited"]) == (4, 3)
+    assert stats["wwr"]["rate_limited"] == 0
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not any("status=429" in m for m in warnings)  # no per-board warning for rate limits
+    summary = [m for m in warnings if "rate-limited" in m]
+    assert len(summary) == 1 and "greenhouse" in summary[0] and "3" in summary[0]
+    per_board = [r for r in caplog.records if r.levelno == logging.DEBUG and "status=429" in r.getMessage()]
+    assert len(per_board) == 3  # still visible at debug level
 
 
 async def test_heartbeat_called_between_stages(engine, session, fixed_now, users):

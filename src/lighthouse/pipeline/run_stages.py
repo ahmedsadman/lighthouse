@@ -310,8 +310,8 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
         fctx = FetchContext(http, idx.boards, idx.typed_titles, idx.countries, lookback, ctx.now, himalayas_key,
                             residence_countries=idx.residences, board_concurrency=board_concurrency)
         for source in sources:
-            stats = ctx.sources.setdefault(
-                source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "seconds": 0.0})
+            stats = ctx.sources.setdefault(source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0,
+                                                         "rate_limited": 0, "seconds": 0.0})
             started = time.monotonic()
             async with aclosing(_safe_batches(source, fctx, stats)) as batches:
                 async for batch in batches:
@@ -319,7 +319,15 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
                     await _store_batch(db, ctx, idx, batch, stats, seen, candidates, lookback)
                     await ctx.beat()
             stats["seconds"] = round(stats["seconds"] + time.monotonic() - started, 2)
+            _log_source_summary(source.name, stats)
     return list(candidates.values())
+
+
+def _log_source_summary(name: str, stats: dict) -> None:
+    """One line per source; rate limits are reported here rather than per board (those are debug logs)."""
+    level = logging.WARNING if stats["rate_limited"] else logging.INFO
+    log.log(level, "source %s: %d jobs fetched, %d errors, %d rate-limited (HTTP 429 after retries), %.0fs",
+            name, stats["fetched"], stats["errors"], stats["rate_limited"], stats["seconds"])
 
 
 async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> AsyncIterator[FetchBatch]:
@@ -341,6 +349,8 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
                        seen: set[tuple[str, str]], candidates: dict[int, Candidate], lookback: timedelta) -> None:
     if batch.error:
         stats["errors"] += 1
+    if batch.status == 429:
+        stats["rate_limited"] += 1
     if batch.board_id is not None:
         await record_board_result(db, batch, ctx.now)
     stats["fetched"] += len(batch.jobs)
