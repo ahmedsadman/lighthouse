@@ -1,0 +1,100 @@
+import os
+import subprocess
+import sys
+from datetime import timezone
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy.exc import IntegrityError
+
+from lighthouse import clock
+from lighthouse.db import Base
+from lighthouse.models import Job, User
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+async def table_names(engine):
+    async with engine.connect() as c:
+        return await c.run_sync(lambda sc: sa.inspect(sc).get_table_names())
+
+
+async def pragma(engine, name):
+    async with engine.connect() as c:
+        return (await c.execute(sa.text(f"PRAGMA {name}"))).scalar()
+
+
+async def test_all_tables_created(engine):
+    names = set(await table_names(engine))
+    assert names >= {"users", "sessions", "user_citizenships", "search_locations", "search_titles", "title_chips",
+                     "title_word_counts", "ats_boards", "jobs", "purged_jobs", "runs", "user_jobs"}
+
+
+async def test_user_status_check_rejects_unknown(session):
+    session.add(User(email="a@b.c", password_hash="x", status="weird"))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+
+
+async def test_email_unique_case_insensitive(session):
+    session.add(User(email="A@b.c", password_hash="x"))
+    await session.flush()
+    session.add(User(email="a@B.C", password_hash="x"))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+
+
+async def test_job_defaults_and_unique(session):
+    kw = dict(source="s", source_job_id="1", url="u", title_raw="t", description_z=b"z", content_hash="h")
+    session.add(Job(**kw))
+    await session.flush()
+    j = (await session.execute(sa.select(Job))).scalar_one()
+    assert (j.gate_status, j.cls_status, j.cls_attempts, j.source_tags) == ("pending", "pending", 0, [])
+    session.add(Job(**kw))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+
+
+async def test_datetimes_roundtrip_as_utc(session, fixed_now):
+    session.add(User(email="a@b.c", password_hash="x", approved_at=clock.utcnow()))
+    await session.flush()
+    session.expire_all()
+    u = (await session.execute(sa.select(User))).scalar_one()
+    assert u.approved_at == fixed_now.now and u.approved_at.tzinfo is not None
+    assert u.created_at.tzinfo is not None
+
+
+async def test_pragmas(engine):
+    assert await pragma(engine, "foreign_keys") == 1
+    assert await pragma(engine, "journal_mode") == "wal"
+    assert await pragma(engine, "busy_timeout") == 5000
+
+
+def test_fixed_now_advances(fixed_now):
+    t0 = clock.utcnow()
+    assert t0.isoformat() == "2026-12-28T09:00:00+00:00"
+    fixed_now.advance(minutes=31)
+    assert (clock.utcnow() - t0).total_seconds() == 31 * 60
+
+
+def test_migration_matches_models(tmp_path):
+    db = tmp_path / "mig.db"
+    env = {"DATABASE_URL": f"sqlite+aiosqlite:///{db}", "PATH": os.environ["PATH"]}
+    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.connect() as conn:
+        diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True,
+                                "compare_server_default": False}), Base.metadata)
+    assert diff == []
+    # expression/partial indexes cannot be reflected by alembic on SQLite, so check them directly
+    with eng.connect() as conn:
+        idx = dict(conn.execute(sa.text("SELECT name, sql FROM sqlite_master WHERE type='index'")).all())
+    for name in ("ix_jobs_age", "ux_search_locations", "ix_jobs_pending"):
+        assert name in idx
+    assert "COALESCE(posted_at, first_seen_at)" in idx["ix_jobs_age"]
+    assert "WHERE cls_status = 'pending'" in idx["ix_jobs_pending"]

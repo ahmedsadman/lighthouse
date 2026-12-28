@@ -1,0 +1,38 @@
+[project]
+name = "lighthouse"
+version = "0.1.0"
+description = "Lighthouse: job finder for relocation and remote roles"
+authors = [
+    { name = "Ahmed Sadman Muhib", email = "ahmedsadman.211@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.169.1",
+    "httpx>=0.29.0",
+    "pydantic-settings>=2.16.4",
+    "selectolax>=1.0.2",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore:.*expression-based index.*",
+    "ignore:Skipped unsupported reflection of expression-based index",
+]

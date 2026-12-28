@@ -1,0 +1,1 @@
+"""Lighthouse job finder."""

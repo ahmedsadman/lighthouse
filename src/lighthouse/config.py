@@ -1,0 +1,22 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    openrouter_api_key: str
+    openrouter_model: str = "deepseek/deepseek-v4.1-flash"  # placeholder until the model is chosen (Task 21)
+    poll_interval_hours: int = 48
+    session_idle_minutes: int = 30
+    secret_key: str
+    database_url: str = "sqlite+aiosqlite:///data/lighthouse.db"
+    himalayas_api_key: str = ""
+    retention_days: int = 90
+    lookback_days: int = 60
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
