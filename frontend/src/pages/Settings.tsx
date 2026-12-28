@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, request } from "../api";
+import { ApiError, apiMessage, request } from "../api";
 import { Notice } from "../components/Notice";
+import { useDebouncedSave, useMounted } from "../hooks";
 import { useMe } from "../me";
+import { formatStamp, hoursUntil } from "../time";
 
 const MAX_ITEMS = 20;
 const FALLBACK_ZONES = ["UTC", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Asia/Dhaka", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"];
@@ -46,20 +48,16 @@ function allZones(): string[] {
 
 function nextUpdateText(iso: string | null): string {
   if (!iso) return "Changes apply from the next update.";
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return "Changes apply from the next update.";
-  const hours = Math.max(1, Math.round((t.getTime() - Date.now()) / 3600000));
-  const when = t.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  return `Changes apply from the next update — in ${hours}h (${when}).`;
+  if (Number.isNaN(new Date(iso).getTime())) return "Changes apply from the next update.";
+  return `Changes apply from the next update — in ${hoursUntil(iso)}h (${formatStamp(iso)}).`;
 }
 
 function errorText(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 409) return "Already added";
     if (e.status === 422) return e.message && e.message !== "Unprocessable Entity" ? e.message : "Invalid value";
-    return e.message || fallback;
   }
-  return fallback;
+  return apiMessage(e, fallback);
 }
 
 function scrollTo(id: string) {
@@ -92,22 +90,10 @@ export function Settings() {
   const [titleInput, setTitleInput] = useState("");
   const [saving, setSaving] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState(0); // changes made but not yet sent (debounce window)
   const addBusy = useRef(false);
+  const alive = useMounted(); // only gates state updates: saves still pending at unmount are sent
 
   const profile = useRef({ citizenships, residence, timezone });
-  const profileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const yoeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const profileChain = useRef<Promise<void>>(Promise.resolve());
-  const yoeChain = useRef<Promise<void>>(Promise.resolve());
-  const yoeCommitted = useRef<number | null>(me.min_yoe);
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
-  const alive = useRef(true);
-  const yoeValue = useRef<number | null>(me.min_yoe);
-  const profileDirty = useRef(false);
-  const yoeDirty = useRef(false);
-  const flushRef = useRef<() => void>(() => {});
 
   const zones = useMemo(() => {
     const z = allZones();
@@ -132,66 +118,40 @@ export function Settings() {
   }
 
   useEffect(() => {
-    alive.current = true;
     request<Country[]>("GET", "/api/countries").then(setCountries, () => setLoadError("Couldn't load the country list."));
     request<Location[]>("GET", "/api/me/locations").then(setLocations, () => setLoadError("Couldn't load your locations."));
     request<Title[]>("GET", "/api/me/titles").then(setTitles, () => setLoadError("Couldn't load your titles."));
-    return () => {
-      alive.current = false; // only gates state updates; the flush below must still send
-      flushRef.current(); // send any change still inside its debounce window
-    };
   }, []);
 
-  function runProfile() {
-    clearTimeout(profileTimer.current);
-    if (profileDirty.current) {
-      profileDirty.current = false;
-      if (alive.current) setWaiting((n) => n - 1);
-    }
-    const p = profile.current;
-    if (!p.residence) return; // the API needs a residence country; saved as soon as one is chosen
-    profileChain.current = profileChain.current.then(async () => {
-      const ok = await track(async () => {
+  const profileSave = useDebouncedSave({
+    delay: 500,
+    initial: profile.current,
+    // The API needs a residence country; the profile is saved as soon as one is chosen.
+    save: async (p) =>
+      !!p.residence &&
+      track(async () => {
         await request("PUT", "/api/me/profile", { residence_country: p.residence, timezone: p.timezone, citizenships: p.citizenships });
-      }, "Couldn't save your profile");
-      if (ok && alive.current) await refreshRef.current();
-    });
-  }
+      }, "Couldn't save your profile"),
+    onSaved: async () => {
+      if (alive.current) await refresh();
+    },
+  });
 
-  function runYoe() {
-    clearTimeout(yoeTimer.current);
-    if (!yoeDirty.current) return;
-    yoeDirty.current = false;
-    if (alive.current) setWaiting((n) => n - 1);
-    const v = yoeValue.current;
-    yoeChain.current = yoeChain.current.then(async () => {
-      const ok = await track(async () => {
-        await request("PUT", "/api/me/min-yoe", { min_yoe: v });
-        yoeCommitted.current = v;
-      }, "Couldn't save the minimum experience");
-      if (!ok && alive.current) setMinYoe(yoeCommitted.current);
-      if (ok && alive.current) await refreshRef.current();
-    });
-  }
-
-  flushRef.current = () => {
-    if (profileDirty.current) runProfile();
-    runYoe();
-  };
-
-  function queueProfile(immediate = false) {
-    clearTimeout(profileTimer.current);
-    if (immediate) return runProfile();
-    if (!profileDirty.current) {
-      profileDirty.current = true;
-      setWaiting((n) => n + 1);
-    }
-    profileTimer.current = setTimeout(runProfile, 500);
-  }
+  const yoeSave = useDebouncedSave<number | null>({
+    delay: 500,
+    initial: me.min_yoe,
+    save: (v) => track(() => request("PUT", "/api/me/min-yoe", { min_yoe: v }), "Couldn't save the minimum experience"),
+    onSaved: async () => {
+      if (alive.current) await refresh();
+    },
+    onFailed: (committed) => {
+      if (alive.current) setMinYoe(committed);
+    },
+  });
 
   // A user without a saved timezone gets the browser zone saved as soon as the profile is complete.
   useEffect(() => {
-    if (me.timezone === null && me.residence_country) queueProfile(true);
+    if (me.timezone === null && me.residence_country) profileSave.saveNow(profile.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -200,18 +160,12 @@ export function Settings() {
     if (patch.citizenships !== undefined) setCitizenships(patch.citizenships);
     if (patch.residence !== undefined) setResidence(patch.residence);
     if (patch.timezone !== undefined) setTimezone(patch.timezone);
-    queueProfile();
+    profileSave.schedule(profile.current);
   }
 
   function changeMinYoe(v: number | null) {
     setMinYoe(v);
-    yoeValue.current = v;
-    clearTimeout(yoeTimer.current);
-    if (!yoeDirty.current) {
-      yoeDirty.current = true;
-      setWaiting((n) => n + 1);
-    }
-    yoeTimer.current = setTimeout(runYoe, 500);
+    yoeSave.schedule(v);
   }
 
   async function addLocation() {
@@ -417,7 +371,7 @@ export function Settings() {
               <span class="err" role="alert">{saveError}</span>
             ) : (
               <span class="muted">
-                {saving > 0 || waiting > 0 ? "Saving…" : !residence ? "Choose the country you live in to save your profile" : "Saved automatically"}
+                {saving > 0 || profileSave.pending || yoeSave.pending ? "Saving…" : !residence ? "Choose the country you live in to save your profile" : "Saved automatically"}
               </span>
             )}
           </div>

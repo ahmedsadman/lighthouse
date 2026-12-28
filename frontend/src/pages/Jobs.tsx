@@ -3,7 +3,9 @@ import { request } from "../api";
 import { FilterBar, Kind } from "../components/FilterBar";
 import { JobRow, JobsTable } from "../components/JobsTable";
 import { Notice } from "../components/Notice";
+import { useDebouncedSave, useLatestRequest } from "../hooks";
 import { useMe } from "../me";
+import { hoursUntil } from "../time";
 
 const PAGE = 50;
 
@@ -13,9 +15,7 @@ interface JobsOut {
 }
 
 function untilNext(iso: string | null): string | null {
-  if (!iso) return null;
-  const hours = Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 3600000));
-  return `${hours}h`;
+  return iso ? `${hoursUntil(iso)}h` : null;
 }
 
 export function Jobs() {
@@ -29,72 +29,61 @@ export function Jobs() {
   const [loading, setLoading] = useState(!pending);
   const [error, setError] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
-  const seq = useRef(0);
+  const latest = useLatestRequest();
   const failedOffset = useRef(0);
-  const yoeSeq = useRef(0);
-  const yoeChain = useRef<Promise<void>>(Promise.resolve());
-  const committedYoe = useRef<number | null>(me.min_yoe);
   const viewErrTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const yoeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const load = useCallback(
     async (offset: number) => {
-      const id = ++seq.current;
+      const id = latest.begin();
       setLoading(true);
       setError(null);
       try {
         const q = new URLSearchParams({ kind, hide_viewed: String(hideViewed), limit: String(PAGE), offset: String(offset) });
         const data = await request<JobsOut>("GET", `/api/jobs?${q}`);
-        if (id !== seq.current) return;
+        if (!latest.isCurrent(id)) return;
         setItems((prev) => (offset === 0 ? data.items : [...prev, ...data.items]));
         setTotal(data.total);
       } catch (e) {
-        if (id === seq.current) {
+        if (latest.isCurrent(id)) {
           failedOffset.current = offset;
           if (offset === 0) setItems([]);
           setError(e instanceof Error ? e.message : "Failed to load jobs");
         }
       } finally {
-        if (id === seq.current) setLoading(false);
+        if (latest.isCurrent(id)) setLoading(false);
       }
     },
-    [kind, hideViewed],
+    [kind, hideViewed, latest],
   );
 
   useEffect(() => {
     if (!pending) void load(0);
   }, [load, pending]);
 
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+  useEffect(() => () => clearTimeout(viewErrTimer.current), []);
 
-  useEffect(() => () => {
-    clearTimeout(yoeTimer.current);
-    clearTimeout(viewErrTimer.current);
-  }, []);
+  const yoeSave = useDebouncedSave<number | null>({
+    delay: 400,
+    initial: me.min_yoe,
+    flushOnUnmount: false,
+    save: (v) => request("PUT", "/api/me/min-yoe", { min_yoe: v }),
+    onSaved: async (_v, isLatest) => {
+      if (!isLatest) return;
+      await refresh();
+      await load(0);
+    },
+    onFailed: (committed, e, isLatest) => {
+      if (!isLatest) return;
+      setMinYoe(committed);
+      setError(e instanceof Error ? e.message : "Failed to save min YoE");
+      failedOffset.current = 0;
+    },
+  });
 
   function changeMinYoe(v: number | null) {
     setMinYoe(v);
-    clearTimeout(yoeTimer.current);
-    yoeTimer.current = setTimeout(() => {
-      const id = ++yoeSeq.current;
-      yoeChain.current = yoeChain.current.then(async () => {
-        try {
-          await request("PUT", "/api/me/min-yoe", { min_yoe: v });
-          committedYoe.current = v;
-          if (id !== yoeSeq.current) return;
-          await refreshRef.current();
-          await loadRef.current(0);
-        } catch (e) {
-          if (id !== yoeSeq.current) return;
-          setMinYoe(committedYoe.current);
-          setError(e instanceof Error ? e.message : "Failed to save min YoE");
-          failedOffset.current = 0;
-        }
-      });
-    }, 400);
+    yoeSave.schedule(v);
   }
 
   async function setViewed(job: JobRow, viewed: boolean) {

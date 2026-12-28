@@ -1,7 +1,9 @@
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import { ApiError, request } from "../api";
+import { useEffect, useState } from "preact/hooks";
+import { ApiError, apiMessage, request } from "../api";
 import { Notice } from "../components/Notice";
+import { useLatestRequest, useMounted } from "../hooks";
+import { formatStamp, hoursUntil } from "../time";
 
 interface SourceStats {
   fetched?: number;
@@ -70,12 +72,6 @@ function duration(s: number | null | undefined): string {
   if (s == null) return "—";
   const t = Math.round(s);
   return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s`;
-}
-
-function stamp(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 function RunDetail({ run }: { run: Run }) {
@@ -147,13 +143,13 @@ export function AdminRuns() {
   const [conflict, setConflict] = useState(false);
   const [starting, setStarting] = useState(false);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const seq = useRef(0);
-  const alive = useRef(true);
+  const latest = useLatestRequest();
+  const alive = useMounted();
 
   async function load(keepConflict = false) {
-    const mine = ++seq.current;
+    const mine = latest.begin();
     const [r, s] = await Promise.allSettled([request<Run[]>("GET", "/api/admin/runs?limit=20"), request<Stats>("GET", "/api/admin/stats")]);
-    if (!alive.current || mine !== seq.current) return;
+    if (!alive.current || !latest.isCurrent(mine)) return;
     if (r.status === "fulfilled") {
       setRuns(r.value);
       if (!keepConflict) setConflict(false);
@@ -166,11 +162,7 @@ export function AdminRuns() {
   const busy = conflict || runs.some((r) => r.status === "queued" || r.status === "running");
 
   useEffect(() => {
-    alive.current = true;
     void load();
-    return () => {
-      alive.current = false;
-    };
   }, []);
 
   useEffect(() => {
@@ -187,7 +179,7 @@ export function AdminRuns() {
       await request("POST", "/api/admin/runs");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) conflicted = true;
-      else setActionError(e instanceof ApiError && e.message ? e.message : "Couldn't start a run.");
+      else setActionError(apiMessage(e, "Couldn't start a run."));
     }
     if (conflicted && alive.current) setConflict(true);
     await load(conflicted);
@@ -202,7 +194,7 @@ export function AdminRuns() {
     });
   }
 
-  const hours = stats?.next_run_at ? Math.max(0, Math.round((new Date(stats.next_run_at).getTime() - Date.now()) / 3600000)) : null;
+  const hours = stats?.next_run_at ? hoursUntil(stats.next_run_at, Date.now(), 0) : null;
 
   return (
     <div>
@@ -223,7 +215,7 @@ export function AdminRuns() {
       <div class="stats">
         <div class="stat">
           <div class="k">Next run</div>
-          <div class="v">{stats?.next_run_at && hours != null ? <>{hours}h <small>{stamp(stats.next_run_at)}</small></> : "—"}</div>
+          <div class="v">{stats?.next_run_at && hours != null ? <>{hours}h <small>{formatStamp(stats.next_run_at)}</small></> : "—"}</div>
         </div>
         <div class="stat">
           <div class="k">Interval</div>
@@ -269,7 +261,7 @@ export function AdminRuns() {
                 <Fragment key={r.id}>
                   <tr>
                     <td>
-                      {r.started_at ? stamp(r.started_at) : "Queued"} <span class="muted">· {r.trigger}</span>
+                      {r.started_at ? formatStamp(r.started_at) : "Queued"} <span class="muted">· {r.trigger}</span>
                     </td>
                     <td>
                       <span class={`st ${cls}`}>{label}</span>

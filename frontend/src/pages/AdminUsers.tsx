@@ -1,9 +1,10 @@
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import { ApiError, request } from "../api";
+import { useEffect, useState } from "preact/hooks";
+import { apiMessage, request } from "../api";
 import { Notice } from "../components/Notice";
+import { useLatestRequest, useMounted } from "../hooks";
 import { useMe } from "../me";
-import { relativeAgo } from "../time";
+import { formatDate, relativeAgo } from "../time";
 
 export interface AdminUser {
   id: number;
@@ -34,29 +35,26 @@ export function useUsers(): UsersState {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const seq = useRef(0);
-  const alive = useRef(true);
+  const latest = useLatestRequest();
+  const alive = useMounted();
 
   async function reload() {
-    const mine = ++seq.current;
+    const mine = latest.begin();
+    const current = () => alive.current && latest.isCurrent(mine);
     try {
       const data = await request<AdminUser[]>("GET", "/api/admin/users");
-      if (!alive.current || mine !== seq.current) return;
+      if (!current()) return;
       setUsers(data);
       setError(null);
     } catch {
-      if (!alive.current || mine !== seq.current) return;
+      if (!current()) return;
       setError("Couldn't load users.");
     }
-    if (alive.current && mine === seq.current) setLoaded(true);
+    if (current()) setLoaded(true);
   }
 
   useEffect(() => {
-    alive.current = true;
     void reload();
-    return () => {
-      alive.current = false;
-    };
   }, []);
 
   return { users, loaded, error, reload };
@@ -68,11 +66,6 @@ const STATUS: Record<AdminUser["status"], [string, string]> = {
   rejected: ["bad", "Rejected"],
   suspended: ["bad", "Suspended"],
 };
-
-function registered(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-}
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -87,7 +80,7 @@ function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string
   const [items, setItems] = useState<Variant[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const alive = useRef(true);
+  const alive = useMounted();
 
   async function load(initial = true): Promise<boolean> {
     try {
@@ -100,11 +93,7 @@ function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string
     }
   }
   useEffect(() => {
-    alive.current = true;
     void load();
-    return () => {
-      alive.current = false;
-    };
   }, [user.id]);
 
   async function regenerate(id: number) {
@@ -115,7 +104,7 @@ function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string
       if (!(await load(false)) && alive.current) setNote("Regenerate requested, but the list couldn't be refreshed.");
     } catch (e) {
       setNote(null);
-      onError(e instanceof ApiError && e.message ? e.message : "Couldn't regenerate variants.");
+      onError(apiMessage(e, "Couldn't regenerate variants."));
     }
   }
 
@@ -172,7 +161,7 @@ export function AdminUsers({ state }: { state: UsersState }) {
       else await request("POST", `/api/admin/users/${u.id}/${action}`);
       if (open === u.id && action === "delete") setOpen(null);
     } catch (e) {
-      setActionError(e instanceof ApiError && e.message ? e.message : `Couldn't ${action.replace("-", " ")} ${u.email}.`);
+      setActionError(apiMessage(e, `Couldn't ${action.replace("-", " ")} ${u.email}.`));
     }
     await reload();
     setBusy(false);
@@ -258,7 +247,7 @@ export function AdminUsers({ state }: { state: UsersState }) {
                     <td>
                       <span class={`st ${cls}`}>{label}</span>
                     </td>
-                    <td class="muted">{registered(u.created_at)}</td>
+                    <td class="muted">{formatDate(u.created_at)}</td>
                     <td class="muted">
                       {u.online ? <span class="st run">Online now</span> : u.last_active_at ? relativeAgo(u.last_active_at) : "—"}
                     </td>

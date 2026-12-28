@@ -1,10 +1,9 @@
 import { LocationProvider, Route, Router, useLocation } from "preact-iso";
-import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
-import { ApiError, onUnauthorized, request } from "./api";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { ApiError, onUnauthorized, request, setAuthenticated } from "./api";
 import { Notice } from "./components/Notice";
 import { TopBar } from "./components/TopBar";
-import { ActionsContext } from "./actions";
-import { Me, MeContext } from "./me";
+import { Me, MeContext, useSession } from "./me";
 import { startSessionKeepAlive } from "./session";
 import { About } from "./pages/About";
 import { Admin } from "./pages/Admin";
@@ -26,27 +25,36 @@ function Footer() {
 }
 
 function AdminRoute() {
-  const ctx = useContext(MeContext);
-  return ctx?.me.is_admin ? <Admin /> : <Jobs />;
+  const { me } = useSession();
+  return me?.is_admin ? <Admin /> : <Jobs />;
 }
 
 function Shell() {
   const { path, route } = useLocation();
   const [state, setState] = useState<MeState>({ kind: "loading" });
 
+  // The session ended (or never existed): show the login page unless the current page is public.
+  const signedOut = useCallback(() => {
+    setState((s) => (s.kind === "anon" ? s : { kind: "anon" }));
+    if (!PUBLIC_PATHS.includes(location.pathname)) route("/login");
+  }, [route]);
+
   const refresh = useCallback(async () => {
     try {
-      setState({ kind: "ok", me: await request<Me>("GET", "/api/me") });
+      const me = await request<Me>("GET", "/api/me");
+      setAuthenticated(true);
+      setState({ kind: "ok", me });
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) setState({ kind: "blocked" });
-      else if (err instanceof ApiError && err.status === 401) setState({ kind: "anon" });
+      else if (err instanceof ApiError && err.status === 401) signedOut();
       else throw err;
     }
-  }, []);
+  }, [signedOut]);
 
   const logout = useCallback(async () => {
+    setAuthenticated(false); // a 401 from logout itself is not a session expiry
     try {
-      await request("POST", "/api/auth/logout", undefined, { skipAuthRedirect: true });
+      await request("POST", "/api/auth/logout");
     } catch {
       /* session is dropped locally regardless */
     } finally {
@@ -56,18 +64,19 @@ function Shell() {
   }, [route]);
 
   useEffect(() => {
-    onUnauthorized(() => {
-      setState((s) => (s.kind === "anon" ? s : { kind: "anon" }));
-      if (!PUBLIC_PATHS.includes(location.pathname)) route("/login");
-    });
+    onUnauthorized(signedOut);
     return () => onUnauthorized(null);
-  }, [route]);
+  }, [signedOut]);
 
   useEffect(() => {
     refresh().catch(() => setState({ kind: "anon" }));
-  }, [refresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // once: `refresh` changes identity with the route
 
-  const actions = useMemo(() => ({ refresh, logout }), [refresh, logout]);
+  const session = useMemo(
+    () => ({ me: state.kind === "ok" ? state.me : null, refresh, logout }),
+    [state, refresh, logout],
+  );
 
   const loggedIn = state.kind === "ok";
   useEffect(() => {
@@ -108,27 +117,14 @@ function Shell() {
     </Router>
   );
 
-  if (state.kind === "ok") {
-    const value = { me: state.me, refresh, logout };
-    return (
-      <ActionsContext.Provider value={actions}>
-        <MeContext.Provider value={value}>
-          <div class="shell">
-            <TopBar />
-            {routes}
-            <Footer />
-          </div>
-        </MeContext.Provider>
-      </ActionsContext.Provider>
-    );
-  }
   return (
-    <ActionsContext.Provider value={actions}>
+    <MeContext.Provider value={session}>
       <div class="shell">
+        {state.kind === "ok" && <TopBar />}
         {routes}
         <Footer />
       </div>
-    </ActionsContext.Provider>
+    </MeContext.Provider>
   );
 }
 

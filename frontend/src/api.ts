@@ -7,18 +7,25 @@ export class ApiError extends Error {
   }
 }
 
+/** The server's message for an API error, or `fallback`. */
+export function apiMessage(e: unknown, fallback: string): string {
+  return e instanceof ApiError && e.message ? e.message : fallback;
+}
+
 let unauthorizedHandler: (() => void) | null = null;
+let authenticated = false;
 
 export function onUnauthorized(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-export interface RequestOptions {
-  /** Surface a 401 to the caller without triggering the global unauthorized handler (login/register). */
-  skipAuthRedirect?: boolean;
+/** Whether a session is established. Only then does a 401 mean the session ended (and fire the handler, once);
+ * a 401 from login, register or logout is just an answer for the caller. */
+export function setAuthenticated(value: boolean): void {
+  authenticated = value;
 }
 
-export async function request<T = void>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+export async function request<T = void>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -33,7 +40,10 @@ export async function request<T = void>(method: string, path: string, body?: unk
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401 && !opts.skipAuthRedirect) unauthorizedHandler?.();
+    if (res.status === 401 && authenticated) {
+      authenticated = false;
+      unauthorizedHandler?.();
+    }
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;

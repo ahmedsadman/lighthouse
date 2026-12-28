@@ -14,16 +14,26 @@ export interface Me {
   last_updated_at: string | null;
 }
 
-export interface MeContextValue {
-  me: Me;
+/** The session: the signed-in user (null when anonymous or blocked) and the session actions. */
+export interface Session {
+  me: Me | null;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
-export const MeContext = createContext<MeContextValue | null>(null);
+export interface MeContextValue extends Session {
+  me: Me;
+}
 
+export const MeContext = createContext<Session>({ me: null, refresh: async () => {}, logout: async () => {} });
+
+export function useSession(): Session {
+  return useContext(MeContext);
+}
+
+/** The session of a signed-in user (pages behind login). */
 export function useMe(): MeContextValue {
   const ctx = useContext(MeContext);
-  if (!ctx) throw new Error("useMe used outside a logged-in session");
-  return ctx;
+  if (!ctx.me) throw new Error("useMe used outside a logged-in session");
+  return ctx as MeContextValue;
 }
