@@ -1,7 +1,7 @@
 import pytest
 
 from lighthouse.matching import vocab
-from lighthouse.matching.normalize import builtin_chips, chip_vocabulary, normalize
+from lighthouse.matching.normalize import builtin_chips, chip_key, chip_vocabulary, normalize
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -65,3 +65,9 @@ def test_no_staff_phrases_in_synonyms():
 @pytest.mark.parametrize("raw", ["工程师", "\ud800", "\ud800 engineer", "ﬁ ligature"])
 def test_normalize_never_raises(raw):
     assert isinstance(normalize(raw), frozenset)
+
+
+def test_chip_key_is_sorted_normalized_words():
+    assert chip_key("Senior Back-End Developer") == "backend developer"
+    assert chip_key("Developer backend") == chip_key("backend developer")
+    assert chip_key("Senior") == ""

@@ -71,17 +71,17 @@ async def _pipeline(db: AsyncSession, ctx: stages.RunContext, sources: Sequence[
     fresh = await stages.fetch_and_store(db, ctx, idx, sources, timedelta(days=settings.lookback_days),
                                          settings.himalayas_api_key)
     await ctx.beat(force=True)
-    retried = await stages.load_pending(db, idx, {c.job_id for c in fresh})
+    retried = await stages.load_pending(db, ctx, idx, {c.job_id for c in fresh})
     passed = await stages.gate_candidates(db, ctx, idx, fresh + retried)
     await ctx.beat(force=True)
 
-    reused = await stages.reuse_duplicates(db, ctx, passed)
+    # Steps 10-12: each classification or reuse is delivered (user_jobs) in the same commit.
+    reused = await stages.reuse_duplicates(db, ctx, idx, passed)
     primaries, followers = stages.split_primaries([c for c in passed if c.job_id not in reused])
-    await stages.classify(db, ctx, primaries)
-    await stages.reuse_duplicates(db, ctx, followers)
+    await stages.classify(db, ctx, idx, primaries)
+    await stages.reuse_duplicates(db, ctx, idx, followers)
     await ctx.beat(force=True)
 
-    await stages.deliver(db, ctx, idx, passed)
     await stages.close_boards(db, ctx)
     await stages.save_word_counts(db, ctx)
 

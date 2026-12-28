@@ -169,8 +169,8 @@ async def test_only_needed_jobs_classified(engine, session, fixed_now, users):
     assert await user_jobs(session, users["C"]) == set()
     funnel = report.details["funnel"]
     assert funnel["title_match"] == 3
-    assert funnel == {"fetched": 5, "unchanged": 0, "new_or_changed": 5, "title_match": 3, "gate_passed": 2,
-                      "classified": 2, "dup_reused": 0, "new_user_rows": 2, "users_with_new": 2}
+    assert funnel == {"fetched": 5, "unchanged": 0, "new_or_changed": 5, "title_match": 3, "retried": 0,
+                      "gate_passed": 2, "classified": 2, "dup_reused": 0, "new_user_rows": 2, "users_with_new": 2}
     assert report.details["sources"]["greenhouse"] | {"seconds": 0} == {
         "fetched": 5, "new_or_changed": 5, "matched": 3, "errors": 0, "seconds": 0}
     assert (report.status, report.jobs_fetched, report.jobs_classified, report.error_summary) == ("ok", 5, 2, None)
@@ -212,6 +212,7 @@ async def test_second_run_unchanged_jobs_not_reclassified(engine, session, fixed
     assert llm.calls == 0
     funnel = report.details["funnel"]
     assert (funnel["unchanged"], funnel["new_or_changed"], funnel["new_user_rows"]) == (3, 2, 0)
+    assert (funnel["retried"], funnel["gate_passed"]) == (1, 0)  # Paris: re-checked, still fails the pre-filter
     assert (await job_by_sid(session, "1")).last_seen_at == fixed_now.now
 
 
@@ -412,7 +413,9 @@ async def test_heartbeat_called_between_stages(engine, session, fixed_now, users
     assert beat.count >= 5
 
 
-async def test_unexpected_error_marks_run_failed(engine, session, fixed_now, users):
+async def test_unexpected_error_marks_run_failed(engine, session, fixed_now, users, caplog):
+    caplog.set_level(logging.INFO, logger="lighthouse.run")
+
     class Boom:
         name = "greenhouse"
 
@@ -430,6 +433,9 @@ async def test_unexpected_error_marks_run_failed(engine, session, fixed_now, use
     run = await session.get(Run, run_id)
     await session.refresh(run)
     assert run.status == "failed" and "kaput" in run.error_summary and run.finished_at is not None
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "lighthouse.run"]
+    assert [(x["event"], x["status"], x["run_id"]) for x in lines] == [("run_finished", "failed", run_id)]
+    assert "kaput" in lines[0]["error_summary"]
 
 
 async def test_logs_one_run_finished_line(engine, session, fixed_now, users, caplog):
@@ -479,3 +485,66 @@ async def test_remote_stated_only_in_description_passes_prefilter(engine, sessio
     report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [job])])], llm)
     assert llm.classified_titles == {"Backend Engineer"} and report.details["funnel"]["gate_passed"] == 1
     assert await user_jobs(session, users["A"]) == {"Backend Engineer"}
+
+
+async def test_crash_mid_classify_keeps_delivered_rows(engine, session, fixed_now, users):
+    jobs = [raw(str(i), f"Backend Engineer {i}", "Berlin, Germany", "Visa sponsorship.", company=f"Co{i}")
+            for i in range(2)]
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", jobs)])
+    run_id = await new_run(session)
+    with pytest.raises(RuntimeError, match="boom"):
+        await execute_run(make_session_factory(engine), run_id, [src],
+                          FakeLLM(script=[relocation_cls(), RuntimeError("boom")]), settings(), Beat())
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer 0"}
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert llm.classified == ["Backend Engineer 1"]
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer 0", "Backend Engineer 1"}
+    assert report.details["funnel"]["new_user_rows"] == 1
+
+
+async def test_storage_error_fails_run(engine, session, fixed_now, users, monkeypatch):
+    from lighthouse.pipeline import run_stages
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(run_stages, "upsert_jobs", broken)
+    run_id = await new_run(session)
+    with pytest.raises(RuntimeError, match="db down"):
+        await execute_run(make_session_factory(engine), run_id,
+                          [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], FakeLLM(), settings(),
+                          Beat())
+    run = await session.get(Run, run_id)
+    await session.refresh(run)
+    assert run.status == "failed" and "db down" in run.error_summary
+
+
+async def test_source_raising_is_counted_not_fatal(engine, session, fixed_now, users):
+    class Broken:
+        name = "wwr"
+
+        async def fetch(self, ctx):
+            yield FetchBatch("wwr", [NURSE])
+            raise ValueError("feed exploded")
+
+    report = await run_once(engine, session, [Broken()], FakeLLM())
+    assert report.status == "ok" and report.details["sources"]["wwr"]["errors"] == 1
+    assert report.details["funnel"]["title_match"] == 1
+
+
+async def test_gate_failed_job_skipped_and_not_regated(engine, session, fixed_now, users, monkeypatch):
+    from lighthouse.pipeline import run_stages
+
+    plain = raw("1", "Backend Engineer (Berlin)", "Berlin, Germany", "Great team, nice office.")
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [plain])])
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    job = await job_by_sid(session, "1")
+    assert (job.gate_status, job.gate_paths, job.cls_status, llm.calls) == ("failed", [], "skipped", 0)
+    calls = []
+    real_gate = run_stages.gate
+    monkeypatch.setattr(run_stages, "gate", lambda *a: calls.append(a) or real_gate(*a))
+    report = await run_once(engine, session, [src], llm)
+    assert calls == [] and llm.calls == 0 and report.details["funnel"]["unchanged"] == 1
+    assert (await job_by_sid(session, "1")).cls_status == "skipped"

@@ -16,7 +16,7 @@ from lighthouse.api.schemas import (
     TitleOut,
 )
 from lighthouse.auth.deps import get_db, require_active
-from lighthouse.matching.normalize import builtin_chips, normalize
+from lighthouse.matching.normalize import builtin_chips, chip_key
 from lighthouse.models import SearchLocation, SearchTitle, TitleChip, User, UserCitizenship
 
 router = APIRouter(prefix="/api/me", dependencies=[Depends(require_active)])
@@ -124,7 +124,7 @@ async def add_title(body: TitleIn, user: User = Depends(require_active), db: Asy
     await db.flush()
     seen: set[str] = set()
     for phrase in builtin_chips(body.title):
-        key = " ".join(sorted(normalize(phrase)))
+        key = chip_key(phrase)
         if key and key not in seen:
             seen.add(key)
             db.add(TitleChip(title_id=title.id, chip=phrase, chip_normalized=key, origin="builtin"))

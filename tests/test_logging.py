@@ -42,3 +42,10 @@ def test_configure_logging_installs_one_json_handler():
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
+
+
+def test_payload_cannot_override_reserved_keys():
+    msg = json.dumps({"ts": "x", "level": "nope", "logger": "fake", "event": "e"})
+    data = json.loads(JsonFormatter().format(record(msg, name="lighthouse.run")))
+    assert (data["level"], data["logger"], data["event"]) == ("INFO", "lighthouse.run", "e")
+    assert data["ts"] != "x"

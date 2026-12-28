@@ -41,6 +41,11 @@ def normalize(text: str) -> frozenset[str]:
     return frozenset(w for w in words if w and not w.isdigit() and w not in SENIORITY)
 
 
+def chip_key(phrase: str) -> str:
+    """Canonical `title_chips.chip_normalized`: sorted normalized words ("" when nothing remains)."""
+    return " ".join(sorted(normalize(phrase)))
+
+
 def chip_vocabulary(chips: Iterable[str]) -> set[str]:
     return set().union(*(normalize(c) for c in chips)) if chips else set()
 

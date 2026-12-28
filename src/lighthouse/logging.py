@@ -5,6 +5,8 @@ import logging
 import sys
 from datetime import UTC, datetime
 
+_RESERVED = frozenset({"ts", "level", "logger"})
+
 
 class JsonFormatter(logging.Formatter):
     """One JSON object per line. A message that is itself a JSON object (e.g. `run_finished`) is merged in."""
@@ -20,7 +22,7 @@ class JsonFormatter(logging.Formatter):
             except ValueError:
                 payload = None
         if isinstance(payload, dict):
-            data.update(payload)
+            data.update({k: v for k, v in payload.items() if k not in _RESERVED})
         else:
             data["message"] = message
         if record.exc_info:

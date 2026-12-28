@@ -13,7 +13,7 @@ from sqlalchemy import delete, exists, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse.matching.index import TitleIndex, build_index, count_words, match_title
-from lighthouse.matching.normalize import chip_vocabulary, normalize
+from lighthouse.matching.normalize import chip_key, chip_vocabulary
 from lighthouse.models import (AtsBoard, Job, SearchLocation, SearchTitle, TitleChip, TitleWordCount, User,
                                UserCitizenship, UserJob)
 from lighthouse.pipeline.closure import close_missing, record_board_result
@@ -32,8 +32,8 @@ CLASSIFY_CONCURRENCY = 4
 MAX_CLS_ATTEMPTS = 3
 HEARTBEAT_SECONDS = 30
 
-FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "gate_passed", "classified", "dup_reused",
-               "new_user_rows", "users_with_new")
+FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried", "gate_passed", "classified",
+               "dup_reused", "new_user_rows", "users_with_new")
 
 # Classification facts copied from an original onto its cross-source duplicates.
 CLS_FACTS = ("relocation_support", "visa_sponsorship", "work_auth_requirements", "work_mode", "employment_type",
@@ -53,6 +53,7 @@ class RunContext:
     sources: dict[str, dict] = field(default_factory=dict)
     word_counts: Counter = field(default_factory=Counter)
     complete_boards: list[int] = field(default_factory=list)
+    users_with_new: set[int] = field(default_factory=set)
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
@@ -146,7 +147,7 @@ async def expand_variants(db: AsyncSession, ctx: RunContext) -> None:
         known = set((await db.execute(
             select(TitleChip.chip_normalized).where(TitleChip.title_id == title_id))).scalars())
         for variant in variants:
-            key = " ".join(sorted(normalize(variant)))
+            key = chip_key(variant)
             if key and key not in known:
                 known.add(key)
                 db.add(TitleChip(title_id=title_id, chip=variant, chip_normalized=key, origin="llm"))
@@ -209,13 +210,23 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
             stats = ctx.sources.setdefault(
                 source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "seconds": 0.0})
             started = time.monotonic()
+            batches = aiter(source.fetch(fctx))
             try:
-                async for batch in source.fetch(fctx):
+                while True:
+                    try:
+                        batch = await anext(batches)
+                    except StopAsyncIteration:
+                        break
+                    except Exception:  # sources should never raise; a broken one must not abort the run
+                        log.exception("source %s failed", source.name)
+                        stats["errors"] += 1
+                        break
+                    # outside the safety net: storage/pipeline errors fail the run
                     await _store_batch(db, ctx, idx, batch, stats, seen, candidates, lookback)
                     await ctx.beat()
-            except Exception:  # sources should never raise; never let one abort the run
-                log.exception("source %s failed", source.name)
-                stats["errors"] += 1
+            finally:
+                if hasattr(batches, "aclose"):
+                    await batches.aclose()
             stats["seconds"] = round(stats["seconds"] + time.monotonic() - started, 2)
     return list(candidates.values())
 
@@ -283,7 +294,7 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
         ctx.complete_boards.append(batch.board_id)
 
 
-async def load_pending(db: AsyncSession, idx: Indexes, exclude: set[int]) -> list[Candidate]:
+async def load_pending(db: AsyncSession, ctx: RunContext, idx: Indexes, exclude: set[int]) -> list[Candidate]:
     """Pending jobs from earlier runs that still title-match an approved user (retried every run)."""
     rows = await db.execute(
         select(Job.id, Job.source, Job.title_raw, Job.company_raw, Job.location_raw, Job.source_remote_flag,
@@ -300,6 +311,7 @@ async def load_pending(db: AsyncSession, idx: Indexes, exclude: set[int]) -> lis
         c.users = _owners(source, title, lambda c=c: c.description, idx.titles)
         if c.users:
             found.append(c)
+    ctx.funnel["retried"] += len(found)
     return found
 
 
@@ -331,8 +343,9 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
 # ─── 10. Cross-source dedup ─────────────────────────────────────────────
 
 
-async def reuse_duplicates(db: AsyncSession, ctx: RunContext, candidates: list[Candidate]) -> set[int]:
-    """Copy an already classified original's facts onto candidates with the same dedup key. Returns their ids."""
+async def reuse_duplicates(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: list[Candidate]) -> set[int]:
+    """Copy an already classified original's facts onto candidates with the same dedup key, delivering the
+    original in the same commit. Returns the reused candidates' ids."""
     keys = sorted({c.dedup_key for c in candidates if c.dedup_key})
     originals: dict[str, tuple] = {}
     cols = [getattr(Job, name) for name in CLS_FACTS]
@@ -354,9 +367,10 @@ async def reuse_duplicates(db: AsyncSession, ctx: RunContext, candidates: list[C
             "classified_at": ctx.now, "cls_error": None,
         }
         await db.execute(update(Job).where(Job.id == c.job_id).values(**values))
+        await deliver_job(db, ctx, idx, c)
+        await db.commit()
         reused.add(c.job_id)
-    await db.commit()
-    ctx.funnel["dup_reused"] += len(reused)
+        ctx.funnel["dup_reused"] += 1
     return reused
 
 
@@ -376,36 +390,44 @@ def split_primaries(candidates: list[Candidate]) -> tuple[list[Candidate], list[
 # ─── 11. Classify ───────────────────────────────────────────────────────
 
 
-async def classify(db: AsyncSession, ctx: RunContext, candidates: list[Candidate]) -> None:
-    """Classify with bounded concurrency. LLMStopError stops taking new work; in-flight calls finish."""
+async def classify(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: list[Candidate]) -> None:
+    """Classify with bounded concurrency; each result is saved and delivered in one commit.
+
+    LLMStopError, or an unexpected error in any worker, stops taking new work; in-flight jobs finish and are
+    saved, then the unexpected error is re-raised.
+    """
     queue = deque(candidates)
     lock = asyncio.Lock()  # one AsyncSession: serialize writes
+    failures: list[Exception] = []
+
+    async def classify_one(c: Candidate) -> None:
+        job = JobForLLM(c.title, c.company, c.location, c.remote_flag, c.description)
+        try:
+            result, usage = await ctx.llm.classify(job)
+        except LLMStopError as exc:
+            ctx.stop_reason = ctx.stop_reason or str(exc)
+            return
+        except LLMJobError as exc:
+            async with lock:
+                await _record_failure(db, c, str(exc))
+            return
+        ctx.add_usage(usage)
+        async with lock:
+            await _save_classification(db, ctx, idx, c, result)
+        ctx.funnel["classified"] += 1
 
     async def worker() -> None:
-        while queue and ctx.stop_reason is None:
-            c = queue.popleft()
-            job = JobForLLM(c.title, c.company, c.location, c.remote_flag, c.description)
+        while queue and ctx.stop_reason is None and not failures:
             try:
-                result, usage = await ctx.llm.classify(job)
-            except LLMStopError as exc:
-                ctx.stop_reason = ctx.stop_reason or str(exc)
+                await classify_one(queue.popleft())
+            except Exception as exc:
+                failures.append(exc)
                 return
-            except LLMJobError as exc:
-                async with lock:
-                    await _record_failure(db, c, str(exc))
-                continue
-            ctx.add_usage(usage)
-            async with lock:
-                await _save_classification(db, ctx, c, result)
-            ctx.funnel["classified"] += 1
             await ctx.beat()
 
-    try:
-        async with asyncio.TaskGroup() as tg:
-            for _ in range(min(CLASSIFY_CONCURRENCY, len(queue))):
-                tg.create_task(worker())
-    except BaseExceptionGroup as group:  # surface the real error, not the group wrapper
-        raise group.exceptions[0] from None
+    await asyncio.gather(*(worker() for _ in range(min(CLASSIFY_CONCURRENCY, len(queue)))))
+    if failures:
+        raise failures[0]
 
 
 async def _record_failure(db: AsyncSession, c: Candidate, error: str) -> None:
@@ -437,7 +459,8 @@ def _classification_values(cls: Classification) -> dict:
     }
 
 
-async def _save_classification(db: AsyncSession, ctx: RunContext, c: Candidate, cls: Classification) -> None:
+async def _save_classification(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate,
+                               cls: Classification) -> None:
     values = _classification_values(cls) | {
         "cls_status": "done", "cls_content_hash": c.content_hash, "classified_at": ctx.now, "cls_error": None,
         "duplicate_of": None,
@@ -448,6 +471,7 @@ async def _save_classification(db: AsyncSession, ctx: RunContext, c: Candidate, 
             await db.execute(update(Job).where(Job.id == c.job_id, Job.posted_at.is_(None))
                              .values(posted_at=stated, posted_at_approx=False))
     await db.execute(update(Job).where(Job.id == c.job_id).values(**values))
+    await deliver_job(db, ctx, idx, c)
     await db.commit()
 
 
@@ -463,51 +487,38 @@ async def pending_count(db: AsyncSession, candidates: list[Candidate]) -> int:
 # ─── 12. Per-user eligibility → user_jobs ───────────────────────────────
 
 
-async def deliver(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: list[Candidate]) -> None:
-    """Insert new user_jobs rows for title-matched users the classified job is eligible for.
+async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate) -> None:
+    """Add user_jobs rows for title-matched users the just-classified job is eligible for. Does not commit:
+    callers commit together with the classification, so a crash can never leave a `done` job undelivered.
 
-    Duplicates never get rows: their original is delivered instead.
+    Duplicates never get rows: their original is delivered instead. Existing rows are kept (permanent log).
     """
-    by_id = {c.job_id: c for c in candidates}
     cols = [getattr(Job, name) for name in CLS_FACTS]
-    wanted: dict[tuple[int, int], tuple[str, str | None]] = {}
-    for chunk in _chunks(list(by_id)):
-        rows = await db.execute(
-            select(Job.id, Job.duplicate_of, Job.source_tags, *cols)
-            .where(Job.id.in_(chunk), Job.cls_status == "done")
-        )
-        for row in rows:
-            facts = dict(zip(CLS_FACTS, row[3:], strict=True))
-            job = ClassifiedJob(
-                relocation_support=facts["relocation_support"],
-                visa_sponsorship=facts["visa_sponsorship"],
-                work_auth_requirements=facts["work_auth_requirements"] or [],
-                work_mode=facts["work_mode"],
-                remote_scope_type=facts["remote_scope_type"],
-                remote_scope_values=facts["remote_scope_values"] or [],
-                locations=facts["locations"] or [],
-                source_tags=tuple(row[2] or ()),
-            )
-            target = row[1] or row[0]
-            for user_id in sorted(by_id[row[0]].users):
-                result = evaluate(job, idx.profiles[user_id], ctx.now)
-                if result is not None:
-                    wanted.setdefault((user_id, target), (result.match_kind, result.remote_label))
-    existing: set[tuple[int, int]] = set()
-    targets = sorted({job_id for _, job_id in wanted})
-    for chunk in _chunks(targets):
-        existing.update(
-            (await db.execute(select(UserJob.user_id, UserJob.job_id).where(UserJob.job_id.in_(chunk)))).all())
-    new = [
-        {"user_id": u, "job_id": j, "match_kind": kind, "remote_label": label, "run_id": ctx.run_id,
-         "first_shown_at": ctx.now}
-        for (u, j), (kind, label) in wanted.items() if (u, j) not in existing
-    ]
+    row = (await db.execute(select(Job.id, Job.duplicate_of, Job.source_tags, *cols).where(Job.id == c.job_id))).one()
+    facts = dict(zip(CLS_FACTS, row[3:], strict=True))
+    job = ClassifiedJob(
+        relocation_support=facts["relocation_support"],
+        visa_sponsorship=facts["visa_sponsorship"],
+        work_auth_requirements=facts["work_auth_requirements"] or [],
+        work_mode=facts["work_mode"],
+        remote_scope_type=facts["remote_scope_type"],
+        remote_scope_values=facts["remote_scope_values"] or [],
+        locations=facts["locations"] or [],
+        source_tags=tuple(row[2] or ()),
+    )
+    target = row[1] or row[0]
+    existing = set((await db.execute(select(UserJob.user_id).where(UserJob.job_id == target))).scalars())
+    new = []
+    for user_id in sorted(c.users - existing):
+        result = evaluate(job, idx.profiles[user_id], ctx.now)
+        if result is not None:
+            new.append({"user_id": user_id, "job_id": target, "match_kind": result.match_kind,
+                        "remote_label": result.remote_label, "run_id": ctx.run_id, "first_shown_at": ctx.now})
     if new:
         await db.execute(insert(UserJob), new)
-    await db.commit()
-    ctx.funnel["new_user_rows"] += len(new)
-    ctx.funnel["users_with_new"] += len({row["user_id"] for row in new})
+        ctx.funnel["new_user_rows"] += len(new)
+        ctx.users_with_new.update(r["user_id"] for r in new)
+        ctx.funnel["users_with_new"] = len(ctx.users_with_new)
 
 
 # ─── 13. Closure ────────────────────────────────────────────────────────
