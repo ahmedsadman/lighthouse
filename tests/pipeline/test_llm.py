@@ -1,0 +1,254 @@
+import json
+
+import httpx
+import pytest
+import respx
+
+from lighthouse.pipeline.llm import (
+    Classification,
+    JobForLLM,
+    LLMClient,
+    LLMJobError,
+    LLMStopError,
+    LLMUsage,
+    build_classification_schema,
+)
+
+URL = "https://openrouter.ai/api/v1/chat/completions"
+
+CLASSIFICATION = {
+    "relocation_support": True,
+    "relocation_evidence": "we offer relocation",
+    "visa_sponsorship": "yes",
+    "visa_evidence": "visa sponsorship available",
+    "work_authorization_requirements": [
+        {"scope": "bloc", "value": "eu", "kind": "existing_work_authorization"}
+    ],
+    "titles": ["Backend Engineer", "SRE"],
+    "company": "Acme",
+    "locations": [{"city": "Berlin", "country": "DE"}],
+    "work_mode": "remote",
+    "employment_type": "full_time",
+    "remote_scope": {
+        "type": "countries",
+        "countries": ["DE", "NL"],
+        "regions": [],
+        "timezones": [],
+    },
+    "requirements": ["python", "sql"],
+    "yoe_min": 3,
+    "yoe_max": 5,
+    "posted_date": "2026-12-20",
+}
+
+
+def _resp(content, usage=None, status=200):
+    body = {"choices": [{"message": {"content": content}}]}
+    body["usage"] = (
+        usage
+        if usage is not None
+        else {"prompt_tokens": 2400, "completion_tokens": 250, "cost": 0.00031}
+    )
+    return httpx.Response(status, json=body)
+
+
+JOB = JobForLLM(
+    title="Backend Engineer",
+    company="Acme",
+    location="Berlin",
+    source_remote_flag=True,
+    description="x" * 30000,
+)
+
+
+@pytest.fixture
+async def client():
+    async with httpx.AsyncClient() as http:
+        yield LLMClient("sk-test", "some/model", http)
+
+
+@respx.mock
+async def test_classify_parses_and_reports_usage(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    c, usage = await client.classify(JOB)
+    assert usage == LLMUsage(2400, 250, 0.00031)
+    assert c.titles[0] == "Backend Engineer"
+    assert c.remote_scope.type == "countries"
+    assert c.remote_scope.values == ["DE", "NL"]
+    assert c.work_authorization_requirements[0].value == "eu"
+    assert str(c.posted_date) == "2026-12-20"
+
+
+@respx.mock
+async def test_fenced_json_and_missing_cost(client):
+    data = dict(CLASSIFICATION)
+    data["remote_scope"] = {
+        "type": "timezones",
+        "countries": [],
+        "regions": [],
+        "timezones": [{"min": -1, "max": 3}],
+    }
+    route = respx.post(URL).mock(
+        return_value=_resp(
+            "```json\n" + json.dumps(data) + "\n```",
+            usage={"prompt_tokens": 5, "completion_tokens": 6},
+        )
+    )
+    c, usage = await client.classify(JOB)
+    assert c.remote_scope.values == [[-1, 3]]
+    assert usage == LLMUsage(5, 6, 0.0)
+    assert route.called
+
+
+@respx.mock
+async def test_regions_scope_and_null_scope(client):
+    data = dict(CLASSIFICATION)
+    data["remote_scope"] = {
+        "type": "regions",
+        "countries": [],
+        "regions": ["emea"],
+        "timezones": [],
+    }
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert c.remote_scope.values == ["emea"]
+    data["remote_scope"] = None
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert c.remote_scope is None
+
+
+@respx.mock
+async def test_request_uses_json_schema_and_usage_include(client):
+    route = respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    await client.classify(JOB)
+    req = route.calls[0].request
+    assert req.headers["authorization"] == "Bearer sk-test"
+    assert req.headers["x-title"] == "Lighthouse"
+    assert "http-referer" in req.headers
+    body = json.loads(req.content)
+    assert body["model"] == "some/model"
+    assert body["usage"] == {"include": True}
+    assert "temperature" not in body
+    rf = body["response_format"]
+    assert rf["type"] == "json_schema"
+    assert rf["json_schema"]["strict"] is True
+    assert rf["json_schema"]["schema"] == build_classification_schema()
+    user = body["messages"][-1]["content"]
+    assert len(user) < 25000  # description capped at 24,000
+
+
+def _check_strict(node):
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False
+            assert set(node["required"]) == set(node["properties"])
+        for v in node.values():
+            _check_strict(v)
+    elif isinstance(node, list):
+        for v in node:
+            _check_strict(v)
+
+
+def test_schema_is_strict_and_constrained():
+    schema = build_classification_schema()
+    _check_strict(schema)
+    from lighthouse.matching.geo import REGIONS
+
+    s = json.dumps(schema)
+    assert all(r in s for r in REGIONS)
+    assert "^[A-Z]{2}$" in s
+
+
+@respx.mock
+async def test_invalid_json_raises_job_error(client):
+    respx.post(URL).mock(return_value=_resp("not json"))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_schema_mismatch_raises_job_error(client):
+    bad = dict(CLASSIFICATION, visa_sponsorship="maybe")
+    respx.post(URL).mock(return_value=_resp(json.dumps(bad)))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_out_of_vocabulary_region_raises_job_error(client):
+    bad = dict(CLASSIFICATION)
+    bad["remote_scope"] = {
+        "type": "regions",
+        "countries": [],
+        "regions": ["narnia"],
+        "timezones": [],
+    }
+    respx.post(URL).mock(return_value=_resp(json.dumps(bad)))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_empty_titles_raises_job_error(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps(dict(CLASSIFICATION, titles=[]))))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_timeout_raises_job_error(client):
+    respx.post(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_transport_error_raises_job_error(client):
+    respx.post(URL).mock(side_effect=httpx.ConnectError("down"))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@pytest.mark.parametrize("status", [401, 402, 403])
+@respx.mock
+async def test_auth_credit_limit_raise_stop_error(client, status):
+    respx.post(URL).mock(return_value=httpx.Response(status, json={"error": "x"}))
+    with pytest.raises(LLMStopError):
+        await client.classify(JOB)
+
+
+@pytest.mark.parametrize("status", [400, 429, 500, 503])
+@respx.mock
+async def test_other_errors_raise_job_error(client, status):
+    respx.post(URL).mock(return_value=httpx.Response(status, text="boom"))
+    with pytest.raises(LLMJobError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_expand_title_returns_variants(client):
+    variants = [" Software Engineer ", "developer", "DEVELOPER", "", "programmer"]
+    route = respx.post(URL).mock(
+        return_value=_resp(json.dumps({"variants": variants}))
+    )
+    out, usage = await client.expand_title("Senior Backend Engineer")
+    assert out == ["software engineer", "developer", "programmer"]
+    assert usage.tokens_in == 2400
+    body = json.loads(route.calls[0].request.content)
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert "Senior Backend Engineer" in body["messages"][-1]["content"]
+
+
+@respx.mock
+async def test_expand_title_caps_at_20(client):
+    variants = [f"title {i}" for i in range(30)]
+    respx.post(URL).mock(return_value=_resp(json.dumps({"variants": variants})))
+    out, _ = await client.expand_title("engineer")
+    assert len(out) == 20
+
+
+def test_classification_model_accepts_normalized_shape():
+    data = dict(CLASSIFICATION)
+    data["remote_scope"] = {"type": "worldwide", "values": []}
+    assert Classification.model_validate(data).remote_scope.values == []

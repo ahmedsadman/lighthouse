@@ -1,0 +1,337 @@
+"""OpenRouter client: structured job classification and title variants (spec 11)."""
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
+from lighthouse.matching.geo import REGIONS
+
+API_URL = "https://openrouter.ai/api/v1/chat/completions"
+MAX_DESCRIPTION_CHARS = 24_000
+MAX_VARIANTS = 20
+
+_ISO2 = re.compile(r"^[A-Z]{2}$")
+
+CLASSIFY_SYSTEM_PROMPT = """\
+You extract structured facts from a single job posting. Output JSON only.
+- relocation_support / visa_sponsorship: set them only when the posting explicitly says so, and quote \
+the supporting text in the matching *_evidence field. If visa sponsorship is not stated, use "not_mentioned".
+- work_authorization_requirements: extract exactly what is stated, as scope (country, bloc or region), \
+value, and kind (citizenship vs existing_work_authorization). Countries are ISO 3166-1 alpha-2 codes.
+- remote_scope: never infer worldwide from silence. If the posting does not say where remote work is \
+allowed, use type "unspecified". Fill only the list matching the type (countries, regions, or timezones as \
+UTC offsets {min, max}); leave the others empty.
+- titles: every role the post advertises; the first is the primary one (a post may list several roles).
+- requirements: at most 6 short items; technical skills for technical roles, key qualifications otherwise.
+- yoe_min / yoe_max: integers of years of experience, null when not stated.
+- locations: city (or null) and ISO-2 country code. posted_date only if stated (YYYY-MM-DD), else null.
+- Use null for anything not stated; do not guess."""
+
+VARIANTS_SYSTEM_PROMPT = """\
+Given a job title, list 5 to 20 common alternative job titles for the same role, as used in job postings. \
+Do not include seniority words (junior, senior, lead, staff, principal, etc.). Output JSON only."""
+
+
+class LLMStopError(Exception):
+    """Bad key, no credit, or key limit reached: stop the whole run."""
+
+
+class LLMJobError(Exception):
+    """Failure for this one call (timeout, 5xx, invalid or mismatched JSON)."""
+
+
+@dataclass(frozen=True)
+class LLMUsage:
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+
+
+@dataclass
+class JobForLLM:
+    title: str
+    company: str | None
+    location: str | None
+    source_remote_flag: bool | None
+    description: str
+
+
+class AuthReq(BaseModel):
+    scope: Literal["country", "bloc", "region"]
+    value: str
+    kind: Literal["citizenship", "existing_work_authorization"]
+
+    @model_validator(mode="after")
+    def _check_value(self):
+        if self.scope == "country":
+            if not _ISO2.match(self.value):
+                raise ValueError("country value must be ISO-2 uppercase")
+        elif self.value not in REGIONS:
+            raise ValueError(f"{self.value!r} is not a known region/bloc")
+        return self
+
+
+class Loc(BaseModel):
+    city: str | None = None
+    country: str | None = None
+
+    @field_validator("country")
+    @classmethod
+    def _iso2(cls, v):
+        if v is not None and not _ISO2.match(v):
+            raise ValueError("country must be ISO-2 uppercase")
+        return v
+
+
+class RemoteScope(BaseModel):
+    """`values`: ISO-2 list, REGIONS list, or [min, max] offset pairs, by type."""
+
+    type: Literal["worldwide", "countries", "regions", "timezones", "unspecified"]
+    values: list = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_wire(cls, data):
+        if isinstance(data, dict) and "values" not in data:
+            t = data.get("type")
+            if t == "countries":
+                values = list(data.get("countries") or [])
+            elif t == "regions":
+                values = list(data.get("regions") or [])
+            elif t == "timezones":
+                values = [[z["min"], z["max"]] for z in data.get("timezones") or []]
+            else:
+                values = []
+            return {"type": t, "values": values}
+        return data
+
+    @model_validator(mode="after")
+    def _check_values(self):
+        if self.type == "countries":
+            ok = all(isinstance(v, str) and _ISO2.match(v) for v in self.values)
+        elif self.type == "regions":
+            ok = all(v in REGIONS for v in self.values)
+        elif self.type == "timezones":
+            ok = all(
+                isinstance(v, list)
+                and len(v) == 2
+                and all(isinstance(n, int | float) for n in v)
+                for v in self.values
+            )
+        else:
+            ok = True
+        if not ok:
+            raise ValueError(f"invalid values for remote_scope type {self.type}")
+        return self
+
+
+class Classification(BaseModel):
+    relocation_support: bool
+    relocation_evidence: str | None = None
+    visa_sponsorship: Literal["yes", "no", "not_mentioned"]
+    visa_evidence: str | None = None
+    work_authorization_requirements: list[AuthReq] = Field(default_factory=list)
+    titles: list[str] = Field(min_length=1)
+    company: str | None = None
+    locations: list[Loc] = Field(default_factory=list)
+    work_mode: Literal["onsite", "hybrid", "remote"]
+    employment_type: Literal[
+        "full_time", "part_time", "contract", "internship", "unknown"
+    ]
+    remote_scope: RemoteScope | None = None
+    requirements: list[str] = Field(default_factory=list, max_length=6)
+    yoe_min: int | None = None
+    yoe_max: int | None = None
+    posted_date: date | None = None
+
+
+def _nullable(t: str) -> dict:
+    return {"type": [t, "null"]}
+
+
+def _obj(props: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": props,
+        "required": list(props),
+        "additionalProperties": False,
+    }
+
+
+def build_classification_schema() -> dict:
+    iso2 = {"type": "string", "pattern": "^[A-Z]{2}$"}
+    region = {"type": "string", "enum": list(REGIONS)}
+    return _obj(
+        {
+            "relocation_support": {"type": "boolean"},
+            "relocation_evidence": _nullable("string"),
+            "visa_sponsorship": {"type": "string", "enum": ["yes", "no", "not_mentioned"]},
+            "visa_evidence": _nullable("string"),
+            "work_authorization_requirements": {
+                "type": "array",
+                "items": _obj(
+                    {
+                        "scope": {"type": "string", "enum": ["country", "bloc", "region"]},
+                        # country: ISO-2 code; bloc/region: one of REGIONS
+                        "value": {"anyOf": [iso2, region]},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["citizenship", "existing_work_authorization"],
+                        },
+                    }
+                ),
+            },
+            "titles": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "company": _nullable("string"),
+            "locations": {
+                "type": "array",
+                "items": _obj(
+                    {
+                        "city": _nullable("string"),
+                        "country": {"anyOf": [iso2, {"type": "null"}]},
+                    }
+                ),
+            },
+            "work_mode": {"type": "string", "enum": ["onsite", "hybrid", "remote"]},
+            "employment_type": {
+                "type": "string",
+                "enum": ["full_time", "part_time", "contract", "internship", "unknown"],
+            },
+            "remote_scope": {
+                "anyOf": [
+                    {"type": "null"},
+                    _obj(
+                        {
+                            "type": {
+                                "type": "string",
+                                "enum": [
+                                    "worldwide",
+                                    "countries",
+                                    "regions",
+                                    "timezones",
+                                    "unspecified",
+                                ],
+                            },
+                            "countries": {"type": "array", "items": iso2},
+                            "regions": {"type": "array", "items": region},
+                            "timezones": {
+                                "type": "array",
+                                "items": _obj(
+                                    {"min": {"type": "number"}, "max": {"type": "number"}}
+                                ),
+                            },
+                        }
+                    ),
+                ]
+            },
+            "requirements": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+            "yoe_min": _nullable("integer"),
+            "yoe_max": _nullable("integer"),
+            "posted_date": _nullable("string"),
+        }
+    )
+
+
+def build_variants_schema() -> dict:
+    return _obj({"variants": {"type": "array", "items": {"type": "string"}}})
+
+
+def _strip_fences(text: str) -> str:
+    text = text.strip()
+    m = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL | re.IGNORECASE)
+    return m.group(1) if m else text
+
+
+class LLMClient:
+    def __init__(self, api_key: str, model: str, http: httpx.AsyncClient):
+        self._api_key = api_key
+        self._model = model
+        self._http = http
+
+    async def _call(
+        self, system: str, user: str, name: str, schema: dict
+    ) -> tuple[Any, LLMUsage]:
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": name, "strict": True, "schema": schema},
+            },
+            "usage": {"include": True},
+        }
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/lighthouse",
+            "X-Title": "Lighthouse",
+        }
+        try:
+            resp = await self._http.post(API_URL, json=payload, headers=headers)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise LLMJobError(f"request failed: {exc!r}") from exc
+
+        if resp.status_code in (401, 402, 403):
+            raise LLMStopError(f"OpenRouter returned {resp.status_code}")
+        if not resp.is_success:
+            raise LLMJobError(f"OpenRouter returned {resp.status_code}")
+
+        try:
+            body = resp.json()
+            content = body["choices"][0]["message"]["content"]
+            data = json.loads(_strip_fences(content))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise LLMJobError(f"unparseable response: {exc!r}") from exc
+
+        usage = body.get("usage") or {}
+        try:
+            llm_usage = LLMUsage(
+                int(usage.get("prompt_tokens") or 0),
+                int(usage.get("completion_tokens") or 0),
+                float(usage.get("cost") or 0.0),
+            )
+        except (TypeError, ValueError):
+            llm_usage = LLMUsage(0, 0, 0.0)
+        return data, llm_usage
+
+    async def classify(self, job: JobForLLM) -> tuple[Classification, LLMUsage]:
+        remote = {True: "yes", False: "no", None: "unknown"}[job.source_remote_flag]
+        user = (
+            f"Title: {job.title}\n"
+            f"Company: {job.company or 'unknown'}\n"
+            f"Location: {job.location or 'unknown'}\n"
+            f"Source marks it remote: {remote}\n\n"
+            f"Description:\n{job.description[:MAX_DESCRIPTION_CHARS]}"
+        )
+        data, usage = await self._call(
+            CLASSIFY_SYSTEM_PROMPT, user, "job_classification", build_classification_schema()
+        )
+        try:
+            return Classification.model_validate(data), usage
+        except ValidationError as exc:
+            raise LLMJobError(f"schema mismatch: {exc}") from exc
+
+    async def expand_title(self, title: str) -> tuple[list[str], LLMUsage]:
+        data, usage = await self._call(
+            VARIANTS_SYSTEM_PROMPT,
+            f"Job title: {title}",
+            "title_variants",
+            build_variants_schema(),
+        )
+        raw = data.get("variants") if isinstance(data, dict) else None
+        if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
+            raise LLMJobError("schema mismatch: variants")
+        out: list[str] = []
+        for v in raw:
+            v = v.strip().lower()
+            if v and v not in out:
+                out.append(v)
+        return out[:MAX_VARIANTS], usage
