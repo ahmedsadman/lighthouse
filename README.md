@@ -51,6 +51,8 @@ Greenhouse, Ashby and Lever only publish per-company boards, so Lighthouse keeps
 
 A board that answers 404/410 three runs in a row is switched off, whatever its origin.
 
+Boards are fetched one at a time by default (`FETCH_CONCURRENCY=1`): each board's jobs are stored before the next board is requested, so the worker's memory stays flat however long the list grows. Requests to the same host are paced, and an HTTP 429 (or 503) is retried a few times after the server's `Retry-After` or an increasing backoff, slowing that host down for the rest of the run. A full pass over ~9,000 boards at concurrency 1 takes roughly 1–2+ hours, which is fine for the default 48-hour run interval. Raise `FETCH_CONCURRENCY` only on a machine with memory to spare; boards still rate-limited after the retries are counted as "rate-limited" in Admin → Runs.
+
 The dataset makes no promise of future updates (its snapshot says "Verified on 2026-12-05"). Admin → Runs shows a "Company boards" card with the active count, how many were discovered and when the dataset last changed, with an amber note when it has not changed for more than 90 days. Discovery keeps working either way.
 
 ## Environment variables
@@ -68,6 +70,7 @@ The dataset makes no promise of future updates (its snapshot says "Verified on 2
 | `LOOKBACK_DAYS` | 60 | Max posting age accepted at fetch time |
 | `ATS_DATASET_URL` | `https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv` | Company-board dataset downloaded by the worker; empty disables it (see Company boards) |
 | `ATS_DATASET_REFRESH_DAYS` | 30 | Days between dataset checks |
+| `FETCH_CONCURRENCY` | 1 | Company boards fetched at the same time. 1 fetches one board at a time and keeps the worker's memory lowest (see Company boards) |
 
 `BIND_ADDR` (Docker only, default `127.0.0.1`) controls which host address the web port is published on. The Docker image also sets `LIGHTHOUSE_ALEMBIC_INI` and `LIGHTHOUSE_FRONTEND_DIST`; you should not need to change them.
 
