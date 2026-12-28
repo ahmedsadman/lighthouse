@@ -1,3 +1,5 @@
+import { relativeAgo } from "../time";
+
 export type Kind = "all" | "relocation" | "remote";
 
 const KINDS: { value: Kind; label: string }[] = [
@@ -5,14 +7,6 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: "relocation", label: "Relocation" },
   { value: "remote", label: "Remote" },
 ];
-
-export function relativeAgo(iso: string, now = Date.now()): string {
-  const mins = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
 
 interface Props {
   kind: Kind;
@@ -55,7 +49,7 @@ export function FilterBar({ kind, onKind, minYoe, onMinYoe, hideViewed, onHideVi
           Hide viewed
         </label>
       </div>
-      {lastUpdatedAt && <span class="updated num">Updated {relativeAgo(lastUpdatedAt)}</span>}
+      {lastUpdatedAt && relativeAgo(lastUpdatedAt) && <span class="updated num">Updated {relativeAgo(lastUpdatedAt)}</span>}
     </div>
   );
 }

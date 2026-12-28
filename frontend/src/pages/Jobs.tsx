@@ -28,7 +28,13 @@ export function Jobs() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(!pending);
   const [error, setError] = useState<string | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
   const seq = useRef(0);
+  const failedOffset = useRef(0);
+  const yoeSeq = useRef(0);
+  const yoeChain = useRef<Promise<void>>(Promise.resolve());
+  const committedYoe = useRef<number | null>(me.min_yoe);
+  const viewErrTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const yoeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const load = useCallback(
@@ -43,7 +49,11 @@ export function Jobs() {
         setItems((prev) => (offset === 0 ? data.items : [...prev, ...data.items]));
         setTotal(data.total);
       } catch (e) {
-        if (id === seq.current) setError(e instanceof Error ? e.message : "Failed to load jobs");
+        if (id === seq.current) {
+          failedOffset.current = offset;
+          if (offset === 0) setItems([]);
+          setError(e instanceof Error ? e.message : "Failed to load jobs");
+        }
       } finally {
         if (id === seq.current) setLoading(false);
       }
@@ -55,20 +65,35 @@ export function Jobs() {
     if (!pending) void load(0);
   }, [load, pending]);
 
-  useEffect(() => () => clearTimeout(yoeTimer.current), []);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
+  useEffect(() => () => {
+    clearTimeout(yoeTimer.current);
+    clearTimeout(viewErrTimer.current);
+  }, []);
 
   function changeMinYoe(v: number | null) {
     setMinYoe(v);
     clearTimeout(yoeTimer.current);
-    yoeTimer.current = setTimeout(async () => {
-      try {
-        await request("PUT", "/api/me/min-yoe", { min_yoe: v });
-        await refresh();
-        await load(0);
-      } catch (e) {
-        setMinYoe(me.min_yoe);
-        setError(e instanceof Error ? e.message : "Failed to save min YoE");
-      }
+    yoeTimer.current = setTimeout(() => {
+      const id = ++yoeSeq.current;
+      yoeChain.current = yoeChain.current.then(async () => {
+        try {
+          await request("PUT", "/api/me/min-yoe", { min_yoe: v });
+          committedYoe.current = v;
+          if (id !== yoeSeq.current) return;
+          await refreshRef.current();
+          await loadRef.current(0);
+        } catch (e) {
+          if (id !== yoeSeq.current) return;
+          setMinYoe(committedYoe.current);
+          setError(e instanceof Error ? e.message : "Failed to save min YoE");
+          failedOffset.current = 0;
+        }
+      });
     }, 400);
   }
 
@@ -79,6 +104,9 @@ export function Jobs() {
       await request(viewed ? "POST" : "DELETE", `/api/jobs/${job.id}/view`);
     } catch {
       setItems((prev) => prev.map((j) => (j.id === job.id ? job : j)));
+      setViewError("Couldn't update the viewed state. Please try again.");
+      clearTimeout(viewErrTimer.current);
+      viewErrTimer.current = setTimeout(() => setViewError(null), 5000);
     }
   }
 
@@ -120,7 +148,13 @@ export function Jobs() {
       {error && (
         <Notice tone="red">
           <span>{error}</span>
-          <button type="button" class="btn" onClick={() => void load(0)}>Retry</button>
+          <button type="button" class="btn" onClick={() => void load(failedOffset.current)}>Retry</button>
+        </Notice>
+      )}
+      {viewError && (
+        <Notice tone="red">
+          <span>{viewError}</span>
+          <button type="button" class="btn" onClick={() => setViewError(null)}>Dismiss</button>
         </Notice>
       )}
       {items.length > 0 && (

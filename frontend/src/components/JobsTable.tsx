@@ -1,4 +1,5 @@
 import { Badge } from "./Badge";
+import { formatPosted } from "../time";
 import { Chip } from "./Chip";
 
 export interface JobRow {
@@ -37,18 +38,6 @@ export function formatYoe(min: number | null, max: number | null): string {
   return "—";
 }
 
-export function formatPosted(iso: string | null, now = Date.now()): string {
-  if (!iso) return "—";
-  const t = new Date(iso);
-  const mins = Math.max(0, Math.floor((now - t.getTime()) / 60000));
-  const hours = Math.floor(mins / 60);
-  if (hours < 1) return `${mins}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days <= 7) return `${days}d ago`;
-  return t.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
-
 interface Props {
   items: JobRow[];
   onOpen: (job: JobRow) => void;
@@ -73,11 +62,12 @@ export function JobsTable({ items, onOpen, onToggleViewed }: Props) {
       <tbody>
         {items.map((j) => {
           const badge = BADGES[j.badge] ?? BADGES.unspecified;
+          const posted = formatPosted(j.posted_at);
           return (
             <tr key={j.id} class={`${j.viewed ? "viewed" : ""} ${j.closed ? "closed" : ""}`}>
               <td class={`when ${j.posted_at_approx ? "approx" : ""}`}>
-                {j.posted_at_approx && j.posted_at ? "~" : ""}
-                {formatPosted(j.posted_at)}
+                {j.posted_at_approx && posted && posted !== "—" ? "~" : ""}
+                {posted}
               </td>
               <td>
                 {j.new && <span class="new-dot" aria-label="New" />}

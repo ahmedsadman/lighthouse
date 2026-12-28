@@ -105,7 +105,7 @@ test("min yoe change is debounced, saved, then refreshes", async () => {
   expect(refresh).toHaveBeenCalled();
 });
 
-test("empty approved state shows next update; error shows retry", async () => {
+test("empty approved state shows next update", async () => {
   const next = new Date(Date.now() + 3 * 3600000).toISOString();
   setup([], { ...ME, next_run_at: next });
   await screen.findByText(/No jobs yet — the next update is in 3h/);
@@ -120,4 +120,136 @@ test("load error shows retry notice", async () => {
   );
   await screen.findByText("boom");
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+});
+
+test("closed, viewed rows get classes; new dot and Closed tag render", async () => {
+  setup([job({ id: 1, closed: true, title: "Gone" }), job({ id: 2, viewed: true, title: "Seen" }), job({ id: 3, new: true, title: "Fresh" })]);
+  const gone = (await screen.findByText("Gone")).closest("tr")!;
+  expect(gone).toHaveClass("closed");
+  expect(gone).toHaveTextContent("Closed");
+  expect(screen.getByText("Seen").closest("tr")).toHaveClass("viewed");
+  expect(screen.getByText("Fresh").closest("tr")!.querySelector(".new-dot")).not.toBeNull();
+});
+
+test("date beyond 7 days renders as month and day", async () => {
+  setup([job({ posted_at: "2026-12-01T10:00:00Z" })]);
+  await screen.findByText("Dec 1");
+});
+
+test("kind filter requests that kind", async () => {
+  const { fn } = setup([job()]);
+  await screen.findByText("Backend Engineer");
+  fireEvent.click(screen.getByRole("button", { name: "Remote" }));
+  await waitFor(() => expect(fn.mock.calls.some(([p]) => String(p).includes("kind=remote"))).toBe(true));
+});
+
+test("load more appends rows", async () => {
+  const fn = vi.fn(async (path: string) => {
+    const off = new URL(path, "http://x").searchParams.get("offset");
+    const items = off === "0" ? [job({ id: 1, title: "First" })] : [job({ id: 2, title: "Second" })];
+    return new Response(JSON.stringify({ items, total: 2 }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  render(<MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider>);
+  await screen.findByText("First");
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByText("Second");
+  expect(screen.getByText("First")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
+test("load more failure keeps rows and retry uses same offset", async () => {
+  let fail = true;
+  const fn = vi.fn(async (path: string) => {
+    const off = new URL(path, "http://x").searchParams.get("offset");
+    if (off === "0") return new Response(JSON.stringify({ items: [job({ id: 1, title: "First" })], total: 2 }), { status: 200 });
+    if (fail) return new Response(JSON.stringify({ detail: "boom" }), { status: 500 });
+    return new Response(JSON.stringify({ items: [job({ id: 2, title: "Second" })], total: 2 }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  render(<MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider>);
+  await screen.findByText("First");
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByText("boom");
+  expect(screen.getByText("First")).toBeInTheDocument();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Second");
+  expect(fn.mock.calls.at(-1)![0]).toContain("offset=1");
+});
+
+test("failed view rolls back and shows a dismissible error", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ items: [job()], total: 1 }), { status: 200 });
+    return new Response(JSON.stringify({ detail: "x" }), { status: 500 });
+  }));
+  render(<MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Mark as viewed" }));
+  await screen.findByText(/Couldn't update the viewed state/);
+  expect(screen.getByRole("button", { name: "Mark as viewed" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(/Couldn't update/)).toBeNull();
+});
+
+test("switching kind within min-yoe debounce window: final list request uses new kind", async () => {
+  const { fn } = setup([job()]);
+  await screen.findByText("Backend Engineer");
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remote" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  const gets = fn.mock.calls.filter(([p]) => String(p).startsWith("/api/jobs"));
+  expect(String(gets.at(-1)![0])).toContain("kind=remote");
+});
+
+test("overlapping min-yoe saves are serialized; latest value wins", async () => {
+  const order: string[] = [];
+  let releaseFirst: () => void = () => {};
+  let puts = 0;
+  const fn = vi.fn(async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "PUT") {
+      const v = JSON.parse(String(init!.body)).min_yoe;
+      puts++;
+      if (puts === 1) await new Promise<void>((r) => (releaseFirst = r));
+      order.push(`put${v}`);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ items: [job()], total: 1 }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  const refresh = vi.fn(async () => { order.push("refresh"); });
+  render(<MeContext.Provider value={{ me: ME, refresh, logout: async () => {} }}><Jobs /></MeContext.Provider>);
+  await screen.findByText("Backend Engineer");
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  expect(puts).toBe(1); // second waits behind the first
+  await act(async () => { releaseFirst(); await vi.advanceTimersByTimeAsync(10); });
+  expect(order).toEqual(["put1", "put2", "refresh"]);
+  expect(screen.getByTestId("min-yoe")).toHaveTextContent("2");
+});
+
+test("failed min-yoe save rolls back to committed value", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (_p: string, init?: RequestInit) => {
+    if (init?.method === "PUT") return new Response(JSON.stringify({ detail: "nope" }), { status: 500 });
+    return new Response(JSON.stringify({ items: [job()], total: 1 }), { status: 200 });
+  }));
+  render(<MeContext.Provider value={{ me: { ...ME, min_yoe: 3 }, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider>);
+  await screen.findByText("Backend Engineer");
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  expect(screen.getByTestId("min-yoe")).toHaveTextContent("4");
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  expect(screen.getByTestId("min-yoe")).toHaveTextContent("3");
+  expect(screen.getByText("nope")).toBeInTheDocument();
+});
+
+test("invalid dates render empty, not NaN", async () => {
+  setup([job({ posted_at: "garbage" })], { ...ME, last_updated_at: "garbage" });
+  await screen.findByText("Backend Engineer");
+  expect(document.body.textContent).not.toContain("NaN");
 });
