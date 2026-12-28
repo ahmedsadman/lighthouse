@@ -11,9 +11,19 @@ services:
         --proxy-headers --forwarded-allow-ips='*'
     env_file: .env
     ports:
-      - "8000:8000"
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
     volumes:
-      - ./data:/app/data
+      - lighthouse-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u, urllib.error as e\ntry: u.urlopen('http://127.0.0.1:8000/api/me')\nexcept e.HTTPError as x: raise SystemExit(0 if x.code == 401 else 1)\nraise SystemExit(1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   worker:
@@ -21,7 +31,11 @@ services:
     command: ["python", "-m", "lighthouse.worker"]
     env_file: .env
     volumes:
-      - ./data:/app/data
+      - lighthouse-data:/app/data
     depends_on:
-      - web
+      web:
+        condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  lighthouse-data:
