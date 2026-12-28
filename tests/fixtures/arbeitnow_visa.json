@@ -1,0 +1,68 @@
+{
+ "data": [
+  {
+   "slug": "head-of-electronics-software-munich-410814",
+   "company_name": "The Exploration Company",
+   "title": "Head of Electronics & software",
+   "description": "<p style=\"min-height:1.5em\">Here at The Exploration Company, we are building spacecraft for humanity.</p><h1>Head of Electronics &amp; Software</h1><p style=\"min-height:1.5em\"></p><h2>Purpose</h2><p style=\"min-height:1.5em\">We are looking for a <strong>Head of Electronics &amp; Software</strong> to lead and develop the engineering capability behind some of the most critical systems in our spacecraft.</p><p style=\"min-height:1.5em\">This is a senior leadership role combining <strong>people leadership, engineering excellence, organisational development and technical breadth</strong>. You will lea",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/companies/the-exploration-company/head-of-electronics-software-munich-410814",
+   "tags": [
+    "Engineering"
+   ],
+   "job_types": [
+    "Full Time"
+   ],
+   "location": "Munich",
+   "created_at": 1798407627
+  },
+  {
+   "slug": "it-operations-engineer-germany-90993",
+   "company_name": "Stealthrocketrystartup",
+   "title": "IT Operations Engineer (m/f/d)",
+   "description": "<p style=\"min-height:1.5em\">We are looking for an IT Operations Engineer to help build, operate, and secure the infrastructure that supports our rapidly growing company.</p><p style=\"min-height:1.5em\">This is a broad role an early, hyper scaling startup. You will work across enterprise IT, server administration, hosting, DevOps, user support, and information security. The role combines hands-on technical operations with the opportunity to develop robust, well-managed IT environments for engineering, manufacturing, testing, and business operations.</p><p style=\"min-height:1.5em\">We are looking ",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/companies/stealthrocketrystartup/it-operations-engineer-germany-90993",
+   "tags": [
+    "Business Operations"
+   ],
+   "job_types": [
+    "Full Time"
+   ],
+   "location": "Germany",
+   "created_at": 1798396814
+  },
+  {
+   "slug": "security-engineer-berlin-148871",
+   "company_name": "Augustus",
+   "title": "Security Engineer",
+   "description": "<p style=\"min-height:1.5em\"><strong>Few people get to build a bank from scratch. Even fewer get to build one at a moment when banking itself is being reinvented.</strong></p><p style=\"min-height:1.5em\"><br />The Dollar is the best product in the history of the world - there is infinite global demand. But international fintechs and banks are left with two unsatisfying options to choose from: Either build on legacy correspondent banks that are slow and unreliable, or interface with middleware providers that neither move nor hold the dollars directly, but instead rely on underlying legacy banks t",
+   "remote": false,
+   "url": "https://www.arbeitnow.com/jobs/companies/augustus/security-engineer-berlin-148871",
+   "tags": [
+    "Engineering"
+   ],
+   "job_types": [
+    "Full Time"
+   ],
+   "location": "Berlin",
+   "created_at": 1798396813
+  }
+ ],
+ "links": {
+  "first": "https://www.arbeitnow.com/api/job-board-api?visa_sponsorship=true&page=1",
+  "last": null,
+  "prev": null,
+  "next": "https://www.arbeitnow.com/api/job-board-api?visa_sponsorship=true&page=2"
+ },
+ "meta": {
+  "current_page": 1,
+  "current_page_url": "https://www.arbeitnow.com/api/job-board-api?visa_sponsorship=true&page=1",
+  "from": 1,
+  "path": "https://www.arbeitnow.com/api/job-board-api",
+  "per_page": 258,
+  "to": 258,
+  "terms": "This is a free public API for jobs, please do not abuse. I would appreciate linking back to the site. By using the API, you agree to the terms of service present on Arbeitnow.com. For commercial use, please get in touch and propose a monthly fee in \u20ac. In general, donations are welcome: https://paypal.me/adithyasri",
+  "info": "Jobs are updated every hour and order by the `created_at` timestamp. Use `?page=` to paginate. Read more information here: https://www.arbeitnow.com/blog/job-board-api"
+ }
+}

@@ -1,0 +1,59 @@
+{
+ "id": 50716606,
+ "author": "whoishiring",
+ "type": "story",
+ "created_at": "2026-12-01T16:01:40.000Z",
+ "children": [
+  {
+   "id": 50716700,
+   "author": "a",
+   "type": "comment",
+   "created_at": "2026-12-01T17:00:00.000Z",
+   "parent_id": 50716606,
+   "story_id": 50716606,
+   "text": "Acme | Senior Backend Engineer | Berlin, Germany | REMOTE or ONSITE | Visa sponsorship<p>We build rockets &amp; use Python.<p>Apply: <a href=\"https:&#x2F;&#x2F;acme.example&#x2F;jobs\">https://acme.example/jobs</a>",
+   "children": [
+    {
+     "id": 50716800,
+     "author": "b",
+     "type": "comment",
+     "created_at": "2026-12-01T18:00:00.000Z",
+     "parent_id": 50716700,
+     "story_id": 50716606,
+     "text": "Sent an app!",
+     "children": []
+    }
+   ]
+  },
+  {
+   "id": 50716701,
+   "author": null,
+   "type": "comment",
+   "created_at": "2026-12-01T17:05:00.000Z",
+   "parent_id": 50716606,
+   "story_id": 50716606,
+   "text": null,
+   "children": []
+  },
+  {
+   "id": 50716702,
+   "author": "c",
+   "type": "comment",
+   "created_at": "2026-12-01T17:10:00.000Z",
+   "parent_id": 50716606,
+   "story_id": 50716606,
+   "text": "   ",
+   "children": []
+  },
+  {
+   "id": 50716703,
+   "author": "d",
+   "type": "comment",
+   "created_at": "2026-12-02T09:00:00.000Z",
+   "parent_id": 50716606,
+   "story_id": 50716606,
+   "text": "Globex | Platform Engineer | Remote (EU)<p>Kubernetes.",
+   "children": []
+  }
+ ]
+}

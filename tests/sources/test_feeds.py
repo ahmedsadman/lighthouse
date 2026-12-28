@@ -1,0 +1,135 @@
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from lighthouse.sources.arbeitnow import ArbeitnowSource
+from lighthouse.sources.base import FetchContext
+from lighthouse.sources.himalayas import HimalayasSource
+from lighthouse.sources.hn import HNSource
+from lighthouse.sources.http import make_client
+from lighthouse.sources.wwr import WWRSource
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+NOW = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+
+HIM = "https://himalayas.app/jobs/api/search"
+ARB = "https://www.arbeitnow.com/api/job-board-api"
+HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
+HN_ITEM = "https://hn.algolia.com/api/v1/items/"
+WWR = "https://weworkremotely.com/remote-jobs.rss"
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+async def run(source, *, titles=(), countries=(), key=""):
+    async with make_client() as client:
+        ctx = FetchContext(client, [], list(titles), frozenset(countries), timedelta(days=30), NOW, key)
+        return [b async for b in source.fetch(ctx)]
+
+
+async def test_himalayas_one_request_per_distinct_title():
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=HIM).respond(200, json=load("himalayas.json"))
+        batches = await run(HimalayasSource(), titles=["backend engineer", "data engineer"], countries=["DE"])
+    assert route.call_count == 2 * (1 + 1)
+    queries = {(r.request.url.params["q"], r.request.url.params.get("country")) for r in route.calls}
+    assert queries == {(t, c) for t in ("backend engineer", "data engineer") for c in ("DE", None)}
+    (batch,) = batches
+    assert batch.complete is False and batch.error is None
+    assert len(batch.jobs) == 3  # merged by id across identical responses
+    job = batch.jobs[0]
+    assert job.source == "himalayas" and job.remote_flag is True and job.company and job.posted_at
+
+
+async def test_himalayas_key_header_only_when_set_and_request_cap():
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=HIM).respond(200, json=load("himalayas.json"))
+        await run(HimalayasSource(), titles=[f"t{i}" for i in range(50)], countries=["DE"], key="k3y")
+        assert route.call_count == 60
+        assert all(r.request.headers["authorization"] == "Bearer k3y" for r in route.calls)
+        route.reset()
+        await run(HimalayasSource(), titles=["a"])
+        assert "authorization" not in route.calls[0].request.headers
+
+
+async def test_arbeitnow_visa_tag_applied_and_merged():
+    with respx.mock() as mock:
+        mock.get(f"{ARB}?visa_sponsorship=true&page=2").respond(200, json={"data": [], "links": {"next": None}})
+        mock.get(f"{ARB}?visa_sponsorship=true").respond(200, json=load("arbeitnow_visa.json"))
+        mock.get(ARB).respond(200, json=load("arbeitnow.json"))
+        (batch,) = await run(ArbeitnowSource())
+    by_id = {j.source_job_id: j for j in batch.jobs}
+    visa_slugs = [d["slug"] for d in load("arbeitnow_visa.json")["data"]]
+    assert set(by_id) == {*visa_slugs, "general-only-job-1"}
+    assert all(by_id[s].tags == ("arbeitnow_visa",) for s in visa_slugs)  # overlap keeps the tag
+    general = by_id["general-only-job-1"]
+    assert general.tags == () and general.remote_flag is True
+    assert batch.complete is False and batch.error is None
+    assert "<" not in by_id[visa_slugs[0]].description
+
+
+async def test_arbeitnow_pagination_stops_after_20_pages():
+    page = {"data": [], "links": {"next": f"{ARB}?page=2"}}
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=ARB).respond(200, json=page)
+        await run(ArbeitnowSource())
+    assert route.call_count == 40  # 20 pages per feed
+
+
+def mock_hn(mock):
+    mock.get(url__startswith=HN_SEARCH).respond(200, json=load("hn_search.json"))
+    mock.get(HN_ITEM + "50716606").respond(200, json=load("hn_item.json"))
+    mock.get(HN_ITEM + "50338728").respond(200, json={"children": []})
+
+
+async def test_hn_comment_becomes_job_with_full_text():
+    with respx.mock() as mock:
+        mock_hn(mock)
+        batches = await run(HNSource())
+    jobs = [j for b in batches for j in b.jobs]
+    assert len(batches) == 2 and all(b.complete is False for b in batches)  # Dec + Nov stories only
+    acme = next(j for j in jobs if j.source_job_id == "50716700")
+    assert acme.title == "Acme | Senior Backend Engineer | Berlin, Germany | REMOTE or ONSITE | Visa sponsorship"
+    assert "We build rockets & use Python." in acme.description and "https://acme.example/jobs" in acme.description
+    assert acme.url == "https://news.ycombinator.com/item?id=50716700"
+    assert acme.posted_at == datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
+    assert acme.company is None and acme.location is None and acme.remote_flag is None
+
+
+async def test_hn_deleted_comment_skipped():
+    with respx.mock() as mock:
+        mock_hn(mock)
+        batches = await run(HNSource())
+    ids = {j.source_job_id for b in batches for j in b.jobs}
+    assert ids == {"50716700", "50716703"}  # deleted, blank and nested replies dropped
+
+
+async def test_wwr_parses_items():
+    with respx.mock() as mock:
+        mock.get(WWR).respond(200, content=(FIXTURES / "wwr.xml").read_bytes())
+        (batch,) = await run(WWRSource())
+    assert batch.complete is False and batch.error is None
+    first, _, plain = batch.jobs
+    assert (first.company, first.title) == ("SerpNames.com", "Marketing Partner – Facebook & Google Ads")
+    assert first.remote_flag is True and "<" not in first.description
+    assert first.posted_at == datetime(2026, 12, 28, 12, 40, 32, tzinfo=UTC)
+    assert first.source_job_id.startswith("https://weworkremotely.com/remote-jobs/")
+    assert plain.company is None and plain.title == "Plain Title No Colon" and plain.description == "Hello"
+
+
+@pytest.mark.parametrize("source", [HimalayasSource(), ArbeitnowSource(), HNSource(), WWRSource()])
+async def test_feed_http_error_yields_error_batch_and_no_raise(source):
+    with respx.mock() as mock:
+        mock.get(url__regex=r".*").respond(500)
+        batches = await run(source, titles=["x"])
+    assert len(batches) == 1 and batches[0].error and batches[0].jobs == []
+    with respx.mock() as mock:
+        mock.get(url__regex=r".*").mock(side_effect=httpx.ConnectError("boom"))
+        batches = await run(source, titles=["x"])
+    assert len(batches) == 1 and batches[0].error

@@ -25,13 +25,15 @@ def host_limiter(host: str) -> asyncio.Semaphore:
     return per_loop[host]
 
 
-async def get_json(client: httpx.AsyncClient, host: str, url: str) -> tuple[int, object | None]:
+async def get_json(
+    client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
+) -> tuple[int, object | None]:
     """GET under the per-host limit. Returns (status, parsed body); body is None unless 200 with valid JSON.
 
     Raises httpx.HTTPError on transport failure; invalid JSON raises ValueError.
     """
     async with host_limiter(host):
-        resp = await client.get(url)
+        resp = await client.get(url, headers=headers)
     if resp.status_code != 200:
         return resp.status_code, None
     return 200, resp.json()

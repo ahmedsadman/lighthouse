@@ -107,6 +107,15 @@ def parse_iso(raw: object, now: datetime) -> datetime | None:
         return None
 
 
+def epoch_seconds(raw: object, now: datetime) -> datetime | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        return clean_posted_at(datetime.fromtimestamp(raw, tz=UTC), now)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def slug_company(slug: str) -> str:
     return slug.replace("-", " ").replace("_", " ").title()
 
