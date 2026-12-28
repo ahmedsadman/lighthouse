@@ -3,8 +3,9 @@
 import re
 
 from lighthouse.matching.geo import fold
-from lighthouse.matching.normalize import normalize
 
+# Ambiguous suffixes (co, company, as, se, sa) are only stripped when trailing,
+# and a name made only of suffixes falls back to itself.
 _LEGAL_SUFFIXES = frozenset(
     "gmbh inc llc ltd limited bv ab ag sa sas srl plc oy as aps corp co company se".split()
 )
@@ -12,6 +13,25 @@ _LEGAL_SUFFIXES = frozenset(
 
 def _tokens(text: str) -> list[str]:
     return re.sub(r"[^\w]+", " ", fold(text)).split()
+
+
+_SPELLING = [
+    (re.compile(r"\bfull\s*-?\s*stack\b"), "full-stack"),
+    (re.compile(r"\bfront\s*-?\s*end\b"), "frontend"),
+    (re.compile(r"\bback\s*-?\s*end\b"), "backend"),
+    (re.compile(r"\bsr\b\.?"), "senior"),
+]
+_GENDER = re.compile(r"\(?(?<![a-z0-9/])(?:[mwfdxh]/){1,2}[mwfdxh](?![a-z0-9/])\)?")
+
+
+def _title(title: str) -> str:
+    """Light normalization: keeps seniority and level digits (distinct openings)."""
+    text = fold(title.translate(str.maketrans({"ß": "ss", "ø": "o", "ł": "l"})))
+    for pattern, repl in _SPELLING:
+        text = pattern.sub(repl, text)
+    text = _GENDER.sub(" ", text)
+    words = re.sub(r"[^\w-]+", " ", text).split()
+    return " ".join(sorted({w.strip("-") for w in words if w.strip("-")}))
 
 
 def _company(company: str) -> str:
@@ -33,7 +53,7 @@ def dedup_key(company: str | None, title: str, location: str | None) -> str | No
         return None
     norm_company = _company(company)
     norm_location = " ".join(_tokens(location))
-    norm_title = " ".join(sorted(normalize(title)))
+    norm_title = _title(title)
     if not (norm_company and norm_location and norm_title):
         return None
     return f"{norm_company}|{norm_title}|{norm_location}"

@@ -53,3 +53,37 @@ def test_looks_remote():
     assert looks_remote("100% remote")
     assert looks_remote("Remote-first company")
     assert not looks_remote("On-site only")
+
+
+def test_german_compounds():
+    assert g(desc="Visumunterstützung inklusive") == ["relocation"]
+    assert g(desc="Umzugskostenübernahme und Umzugskostenzuschuss") == ["relocation"]
+    assert g(desc="Hilfe bei der Aufenthaltserlaubnis") == ["relocation"]
+
+
+def test_relocat_stems():
+    assert g(desc="We can relocate candidates") == ["relocation"]
+    assert g(desc="Relocatie mogelijk") == ["relocation"]
+
+
+def test_hyphen_variants():
+    assert g(desc="visa-sponsorship offered") == ["relocation"]
+    assert g(desc="Blue-Card and bluecard") == ["relocation"]
+    assert g(desc="H\u20111B transfers") == ["relocation"]
+    assert g(desc="h1b and h-1b") == ["relocation"]
+    assert g(desc="Fully\u2011remote") == ["remote"]
+
+
+def test_new_phrases():
+    for d in ("sponsors visas", "visa support", "visa assistance", "Blaue Karte", "Critical Skills permit", "sponsoring"):
+        assert g(desc=d) == ["relocation"], d
+
+
+def test_non_english_remote():
+    for d in ("Homeoffice möglich", "télétravail", "Fernarbeit", "thuiswerken", "trabajo remoto", "teletrabajo"):
+        assert g(desc=d) == ["remote"], d
+
+
+def test_false_or_none_flag_onsite_fails():
+    assert g(desc="On-site in Munich", flag=False) == []
+    assert g(desc="On-site in Munich", flag=None) == []
