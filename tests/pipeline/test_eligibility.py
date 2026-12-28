@@ -195,3 +195,27 @@ def test_unknown_residence_known_timezone_uses_overlap():
     u = UserProfile(10, None, "Asia/Dhaka", frozenset(), ())
     assert remote_label(remote_job("timezones", [[-8, -4]]), u, AT) is None
     assert remote_label(remote_job("timezones", [[3, 8]]), u, AT) == "your_region"
+
+
+def test_uninterpretable_requirements_do_not_exclude():
+    assert authorized(U, [{"scope": "weird", "value": "x"}])
+    assert authorized(U, [{"scope": "country", "value": 5}])
+    assert not authorized(U, [{"scope": "weird", "value": "x"}, {"scope": "country", "value": "US"}])
+
+
+def test_region_scope_authorization_for_resident():
+    resident = UserProfile(11, "DE", None, frozenset(), ())
+    assert authorized(resident, [{"scope": "region", "value": "europe"}])
+    assert not authorized(U, [{"scope": "region", "value": "europe"}])
+
+
+def test_empty_scope_values_are_your_region():
+    assert remote_label(remote_job("countries", []), U, AT) == "your_region"
+    assert remote_label(remote_job("regions", []), U, AT) == "your_region"
+
+
+def test_prefilter_alias_and_accented_city():
+    gb = UserProfile(12, None, None, frozenset(), (("GB", None),))
+    assert location_prefilter("London, UK", False, gb)
+    ch = UserProfile(13, None, None, frozenset(), (("CH", "Zürich"),))
+    assert location_prefilter("Zurich", False, ch)

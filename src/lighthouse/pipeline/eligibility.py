@@ -53,16 +53,18 @@ def authorized(user: UserProfile, requirements: list[dict]) -> bool:
     regions: set[str] = set()
     for c in countries:
         regions |= geo.regions_of(c)
+    interpretable = False
     for req in requirements:
         scope = req.get("scope")
         value = req.get("value")
-        if not isinstance(value, str):
+        if not isinstance(value, str) or scope not in ("country", "bloc", "region"):
             continue
+        interpretable = True
         if scope == "country" and _up(value) in countries:
             return True
         if scope in ("bloc", "region") and geo.fold(value) in regions:
             return True
-    return False
+    return not interpretable  # nothing interpretable: cannot exclude
 
 
 def _timezone_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str:
