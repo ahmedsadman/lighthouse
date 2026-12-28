@@ -1,0 +1,27 @@
+services:
+  web:
+    build: .
+    command:
+      - sh
+      - -c
+      - >-
+        alembic upgrade head &&
+        exec uvicorn --factory lighthouse.api.app:app_from_env
+        --host 0.0.0.0 --port 8000 --workers 1
+        --proxy-headers --forwarded-allow-ips='*'
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "-m", "lighthouse.worker"]
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - web
+    restart: unless-stopped

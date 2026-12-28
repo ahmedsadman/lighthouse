@@ -1,10 +1,12 @@
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
 from lighthouse.api import admin_routes, auth_routes, jobs_routes, settings_routes
-from lighthouse.config import Settings
+from lighthouse.config import Settings, get_settings
+from lighthouse.db import make_engine, make_session_factory
 
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
@@ -32,3 +34,11 @@ def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTE
             return FileResponse(root / "index.html")
 
     return app
+
+
+def app_from_env() -> FastAPI:
+    """Uvicorn factory (`--factory`): settings from the environment, frontend dir from LIGHTHOUSE_FRONTEND_DIST."""
+    settings = get_settings()
+    session_factory = make_session_factory(make_engine(settings.database_url))
+    dist = Path(os.environ.get("LIGHTHOUSE_FRONTEND_DIST", FRONTEND_DIST))
+    return create_app(settings, session_factory, frontend_dist=dist)
