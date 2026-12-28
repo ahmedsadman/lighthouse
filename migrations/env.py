@@ -10,11 +10,7 @@ target_metadata = Base.metadata
 
 
 def _url() -> str:
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        from lighthouse.config import Settings
-
-        url = Settings(_env_file=".env").database_url if os.path.exists(".env") else "sqlite+aiosqlite:///data/lighthouse.db"
+    url = os.environ.get("DATABASE_URL", "sqlite+aiosqlite:///data/lighthouse.db")
     return url.replace("+aiosqlite", "")  # migrations run with the sync driver
 
 

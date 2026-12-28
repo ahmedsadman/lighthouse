@@ -161,18 +161,18 @@ class Job(Base):
     classified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     relocation_support: Mapped[bool | None] = mapped_column(Boolean)
     visa_sponsorship: Mapped[str | None]
-    work_auth_requirements: Mapped[list | None] = mapped_column(JSON)
+    work_auth_requirements: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
     work_mode: Mapped[str | None]
     employment_type: Mapped[str | None]
     remote_scope_type: Mapped[str | None]
-    remote_scope_values: Mapped[list | None] = mapped_column(JSON)
-    locations: Mapped[list | None] = mapped_column(JSON)
-    titles: Mapped[list | None] = mapped_column(JSON)
+    remote_scope_values: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    locations: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    titles: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
     company: Mapped[str | None]
-    requirements: Mapped[list | None] = mapped_column(JSON)
+    requirements: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
     yoe_min: Mapped[int | None]
     yoe_max: Mapped[int | None]
-    evidence: Mapped[dict | None] = mapped_column(JSON)
+    evidence: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class PurgedJob(Base):
@@ -203,7 +203,7 @@ class Run(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
     cost_usd: Mapped[float] = mapped_column(Float, server_default="0", default=0.0)
-    details: Mapped[dict | None] = mapped_column(JSON)  # funnel + per-source breakdown
+    details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))  # funnel + per-source breakdown
     error_summary: Mapped[str | None] = mapped_column(Text)
 
 

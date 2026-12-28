@@ -58,6 +58,17 @@ async def test_job_defaults_and_unique(session):
         await session.flush()
 
 
+async def test_nullable_json_none_is_sql_null(session):
+    from lighthouse.models import Run
+    session.add(Job(source="s", source_job_id="1", url="u", title_raw="t", description_z=b"z", content_hash="h",
+                    evidence=None, locations=None))
+    session.add(Run(trigger="manual", details=None))
+    await session.flush()
+    for tbl, col in (("jobs", "evidence"), ("jobs", "locations"), ("runs", "details")):
+        n = (await session.execute(sa.text(f"SELECT count(*) FROM {tbl} WHERE {col} IS NULL"))).scalar()
+        assert n == 1, (tbl, col)
+
+
 async def test_datetimes_roundtrip_as_utc(session, fixed_now):
     session.add(User(email="a@b.c", password_hash="x", approved_at=clock.utcnow()))
     await session.flush()
