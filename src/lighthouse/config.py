@@ -3,6 +3,9 @@ from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+ATS_DATASET_URL = "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -15,6 +18,8 @@ class Settings(BaseSettings):
     himalayas_api_key: str = ""
     retention_days: int = 90
     lookback_days: int = 60
+    ats_dataset_url: str = ATS_DATASET_URL  # empty disables the automatic company-board import
+    ats_dataset_refresh_days: int = 30
 
 
 @lru_cache

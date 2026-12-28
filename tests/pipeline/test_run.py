@@ -4,6 +4,7 @@ import zlib
 from datetime import timedelta
 
 import pytest
+import respx
 from sqlalchemy import func, select
 
 from lighthouse.config import Settings
@@ -96,8 +97,9 @@ DATA = raw("5", "Data Engineer", "Remote", "Fully remote.", remote=True)
 SCENARIO = [BERLIN, PARIS, NURSE, MARKETING, DATA]
 
 
-def settings() -> Settings:
-    return Settings(openrouter_api_key="k", secret_key="s", _env_file=None)
+def settings(**kw) -> Settings:
+    kw.setdefault("ats_dataset_url", "")  # no dataset download unless a test asks for one
+    return Settings(openrouter_api_key="k", secret_key="s", _env_file=None, **kw)
 
 
 async def add_user(db, email, status, title, targets=(), residence=None, llm_chip=True) -> int:
@@ -141,9 +143,9 @@ class Beat:
         self.count += 1
 
 
-async def run_once(engine, session, sources, llm, beat=None) -> RunReport:
+async def run_once(engine, session, sources, llm, beat=None, cfg=None) -> RunReport:
     run_id = await new_run(session)
-    return await execute_run(make_session_factory(engine), run_id, sources, llm, settings(), beat or Beat())
+    return await execute_run(make_session_factory(engine), run_id, sources, llm, cfg or settings(), beat or Beat())
 
 
 async def user_jobs(db, user_id) -> set[str]:
@@ -819,3 +821,71 @@ async def test_transient_errors_in_variant_generation_stop_after_five(engine, se
     report = await run_once(engine, session, [], llm)
     assert len(llm.expanded) == 5 and report.status == "partial"
     assert "5 consecutive transient OpenRouter errors" in report.error_summary
+
+
+# ─── Company boards: dataset import and discovery ───────────────────────
+
+DATASET_URL = "https://example.com/boards.csv"
+
+
+async def _all_boards(session) -> dict[tuple[str, str], AtsBoard]:
+    session.expire_all()
+    return {(b.ats, b.slug): b for b in (await session.execute(select(AtsBoard))).scalars()}
+
+
+async def test_run_imports_dataset_before_fetching(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [])
+    with respx.mock() as mock:
+        mock.get(DATASET_URL).respond(200, content=b"ats,slug\ngreenhouse,kestrel\n")
+        report = await run_once(engine, session, [src], FakeLLM(), cfg=settings(ats_dataset_url=DATASET_URL))
+    assert report.status == "ok"
+    assert report.details["boards"] == {"dataset": "imported 1 new", "discovered": 0}
+    assert [(b.ats, b.slug) for b in src.contexts[0].boards] == [("greenhouse", "kestrel")]  # fetched this run
+    with respx.mock():  # fresh now: no request
+        again = await run_once(engine, session, [src], FakeLLM(), cfg=settings(ats_dataset_url=DATASET_URL))
+    assert again.details["boards"]["dataset"] == "skipped (fresh)"
+
+
+async def test_dataset_download_failure_does_not_fail_the_run(engine, session, fixed_now, users):
+    session.add(AtsBoard(ats="greenhouse", slug="kept", origin="dataset"))
+    await session.commit()
+    with respx.mock() as mock:
+        mock.get(DATASET_URL).respond(503)
+        report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])],
+                                FakeLLM(), cfg=settings(ats_dataset_url=DATASET_URL, ats_dataset_refresh_days=0))
+    assert report.status == "ok" and report.error_summary is None
+    assert report.details["boards"] == {"dataset": "error", "dataset_error": "HTTP 503", "discovered": 0}
+    assert report.details["funnel"]["classified"] == 1
+    assert set(await _all_boards(session)) == {("greenhouse", "kept")}
+    run = await session.get(Run, report.run_id)
+    await session.refresh(run)
+    assert run.details["boards"]["dataset"] == "error"
+
+
+async def test_disabled_dataset_is_reported(engine, session, fixed_now, users):
+    report = await run_once(engine, session, [], FakeLLM())
+    assert report.details["boards"] == {"dataset": "disabled", "discovered": 0}
+
+
+async def test_board_links_in_other_sources_become_discovered_boards(engine, session, fixed_now, users):
+    session.add(AtsBoard(ats="lever", slug="gone", origin="dataset", active=False))
+    await session.commit()
+    hn = raw("h1", "Acme | Backend Engineer", None, "Apply: https://jobs.lever.co/Acme/1 or jobs.lever.co/gone/2",
+             source="hn")
+    wwr = RawJob("wwr", "w1", "https://boards.greenhouse.io/kestrel/jobs/1", "Marketing Lead", None, None,
+                 "see https://jobs.eu.lever.co/n26/x and jobs.lever.co/acme/3", None, None)
+    ats = raw("g1", "Backend Engineer", "Berlin", "Also hiring: https://jobs.ashbyhq.com/other", board=None)
+    first = FakeSource("greenhouse", [])
+    sources = [first, FakeSource("hn", [FetchBatch("hn", [hn])]), FakeSource("wwr", [FetchBatch("wwr", [wwr])]),
+               FakeSource("greenhouse", [FetchBatch("greenhouse", [ats])])]
+    report = await run_once(engine, session, sources, FakeLLM())
+    assert report.details["boards"]["discovered"] == 3
+    boards = await _all_boards(session)
+    assert {k: (b.origin, b.host) for k, b in boards.items() if b.origin == "discovered"} == {
+        ("lever", "acme"): ("discovered", "global"), ("greenhouse", "kestrel"): ("discovered", "global"),
+        ("lever", "n26"): ("discovered", "eu")}
+    assert boards[("lever", "gone")].active is False and ("ashby", "other") not in boards
+    assert first.contexts[0].boards == []  # discovered boards are fetched from the next run on
+    await run_once(engine, session, [first], FakeLLM())
+    assert {(b.ats, b.slug) for b in first.contexts[1].boards} == {
+        ("lever", "acme"), ("greenhouse", "kestrel"), ("lever", "n26")}

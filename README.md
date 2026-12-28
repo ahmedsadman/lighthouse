@@ -19,8 +19,6 @@ Then:
 ```sh
 docker compose up -d --build
 docker compose exec web python -m lighthouse.cli create-admin you@example.com
-docker compose exec web python -m lighthouse.cli import-ats \
-  https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv
 ```
 
 The UI is at <http://localhost:8000> (the port is published on 127.0.0.1 only by default; see below). `web` applies database migrations on start; `worker` refuses to run until the database is at the latest migration.
@@ -38,7 +36,22 @@ Other admin commands:
 ```sh
 docker compose exec web python -m lighthouse.cli reset-password you@example.com
 docker compose exec web python -m lighthouse.cli add-board greenhouse some-company-slug
+# optional: the company-board list is imported automatically; this forces a refresh now (file path or URL)
+docker compose exec web python -m lighthouse.cli import-ats \
+  https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv
 ```
+
+## Company boards
+
+Greenhouse, Ashby and Lever only publish per-company boards, so Lighthouse keeps a list of company slugs and fetches each active one every run. The list fills itself:
+
+- **Dataset.** At the start of a run the worker downloads `ATS_DATASET_URL` (the open [ats-job-boards](https://github.com/storesignalhq/ats-job-boards) dataset by default) when the list has no dataset boards yet or the last check is older than `ATS_DATASET_REFRESH_DAYS`. Only new boards are added: nothing is deleted, boards you added or that were discovered are left alone, and a board switched off for being dead is never switched back on. A failed download never fails the run; it is shown in the run's details and the current list is kept. `import-ats` forces a refresh; an empty `ATS_DATASET_URL` turns the download off.
+- **Discovery.** Postings from the other sources (Himalayas, Arbeitnow, We Work Remotely, Hacker News) are scanned for Greenhouse, Ashby and Lever board links in their URL and text. Unknown boards are added as `discovered` and fetched from the next run on, so the list keeps growing with companies that are actually hiring for your users' roles.
+- **Manual.** `add-board` adds a board yourself.
+
+A board that answers 404/410 three runs in a row is switched off, whatever its origin.
+
+The dataset makes no promise of future updates (its snapshot says "Verified on 2026-12-05"). Admin → Runs shows a "Company boards" card with the active count, how many were discovered and when the dataset last changed, with an amber note when it has not changed for more than 90 days. Discovery keeps working either way.
 
 ## Environment variables
 
@@ -53,6 +66,8 @@ docker compose exec web python -m lighthouse.cli add-board greenhouse some-compa
 | `HIMALAYAS_API_KEY` | empty | Optional; raises Himalayas rate limits |
 | `RETENTION_DAYS` | 90 | Purge age |
 | `LOOKBACK_DAYS` | 60 | Max posting age accepted at fetch time |
+| `ATS_DATASET_URL` | `https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv` | Company-board dataset downloaded by the worker; empty disables it (see Company boards) |
+| `ATS_DATASET_REFRESH_DAYS` | 30 | Days between dataset checks |
 
 `BIND_ADDR` (Docker only, default `127.0.0.1`) controls which host address the web port is published on. The Docker image also sets `LIGHTHOUSE_ALEMBIC_INI` and `LIGHTHOUSE_FRONTEND_DIST`; you should not need to change them.
 

@@ -1,8 +1,6 @@
 import argparse
 import asyncio
-import csv
 import getpass
-import io
 import sys
 from pathlib import Path
 
@@ -16,7 +14,8 @@ from lighthouse.api.schemas import MIN_PASSWORD_LENGTH
 from lighthouse.auth.passwords import hash_password
 from lighthouse.db import make_engine, make_session_factory
 from lighthouse.models import Session, User
-from lighthouse.sources.ats_import import SUPPORTED_ATS, add_manual_board, import_ats
+from lighthouse.pipeline.boards import apply_dataset
+from lighthouse.sources.ats_import import SUPPORTED_ATS, add_manual_board
 from lighthouse.sources.http import make_client
 
 
@@ -46,24 +45,27 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _read_dataset(source: str) -> str:
+async def _read_dataset(source: str) -> bytes:
     if source.startswith(("http://", "https://")):
         async with make_client() as client:
             resp = await client.get(source)
             resp.raise_for_status()
-            return resp.text
-    return Path(source).read_text(encoding="utf-8")
+            return resp.content
+    return Path(source).read_bytes()
 
 
 async def _board_command(args, engine: AsyncEngine) -> None:
     async with make_session_factory(engine)() as db:
         if args.command == "import-ats":
             try:
-                text = await _read_dataset(args.source)
-            except (httpx.HTTPError, OSError, UnicodeDecodeError) as exc:
+                data = await _read_dataset(args.source)
+            except (httpx.HTTPError, OSError) as exc:
                 sys.exit(f"Could not read {args.source}: {exc}")
-            rows = list(csv.DictReader(io.StringIO(text)))  # columns: ats, slug, ...
-            print(f"import-ats: {await import_ats(db, rows)} new boards ({len(rows)} rows read)")
+            try:  # the same merge the worker runs automatically; also records the check for it
+                result = await apply_dataset(db, data, clock.utcnow())
+            except ValueError as exc:
+                sys.exit(f"import-ats: {args.source}: {exc}")
+            print(f"import-ats: {result.added} new boards ({result.rows} rows read)")
         else:
             try:
                 await add_manual_board(db, args.ats, args.slug)

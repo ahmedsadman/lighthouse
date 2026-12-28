@@ -25,6 +25,12 @@ export function formatStamp(iso: string): string {
   return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+/** "Dec 5" (UTC); "" when invalid. */
+export function formatDay(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
 /** "Dec 20, 2026" (UTC); "" when invalid. */
 export function formatDate(iso: string): string {
   const d = new Date(iso);

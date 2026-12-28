@@ -48,6 +48,31 @@ async def test_cli_import_ats_reads_boards_csv(engine, tmp_path):
         assert set(await _boards(s)) == {("greenhouse", "stripe"), ("lever", "palantir")}
 
 
+async def test_cli_import_ats_forces_a_refresh_and_records_state(engine, tmp_path, fixed_now):
+    from lighthouse.models import AppState
+
+    csv_path = tmp_path / "boards.csv"
+    csv_path.write_text("ats,slug\ngreenhouse,stripe\n")
+    async with make_session_factory(engine)() as s:
+        s.add(AtsBoard(ats="ashby", slug="mine", origin="discovered"))
+        await s.commit()
+    await cli.run(["import-ats", str(csv_path)], engine)
+    async with make_session_factory(engine)() as s:
+        state = {a.key: a.value for a in (await s.execute(select(AppState))).scalars()}
+        boards = await _boards(s)
+    assert state["ats_dataset_checked_at"] == state["ats_dataset_changed_at"] == fixed_now.now.isoformat()
+    assert len(state["ats_dataset_hash"]) == 64
+    assert boards[("ashby", "mine")].origin == "discovered" and ("greenhouse", "stripe") in boards
+
+
+async def test_cli_import_ats_rejects_a_file_that_is_not_a_boards_csv(engine, tmp_path):
+    bad = tmp_path / "boards.csv"
+    bad.write_text("name,url\nacme,https://acme.example\n")
+    with pytest.raises(SystemExit) as exc:
+        await cli.run(["import-ats", str(bad)], engine)
+    assert "ats and slug" in str(exc.value)
+
+
 async def test_cli_add_board_is_manual_and_promotes_dataset_rows(engine):
     async with make_session_factory(engine)() as s:
         await import_ats(s, [{"ats": "ashby", "slug": "acme"}])

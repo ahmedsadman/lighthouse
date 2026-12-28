@@ -96,12 +96,15 @@ class TitleWordCount(Base):
     count: Mapped[int]
 
 
+BOARD_ORIGINS = ("dataset", "manual", "discovered")
+
+
 class AtsBoard(Base):
     __tablename__ = "ats_boards"
     __table_args__ = (
         CheckConstraint(_in("ats", ("greenhouse", "ashby", "lever")), name="ck_ats_boards_ats"),
         CheckConstraint(_in("host", ("global", "eu")), name="ck_ats_boards_host"),
-        CheckConstraint(_in("origin", ("dataset", "manual")), name="ck_ats_boards_origin"),
+        CheckConstraint(_in("origin", BOARD_ORIGINS), name="ck_ats_boards_origin"),
         UniqueConstraint("ats", "slug"),
     )
 
@@ -113,6 +116,16 @@ class AtsBoard(Base):
     active: Mapped[bool] = mapped_column(Boolean, server_default="1", default=True)
     last_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     consecutive_failures: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+
+
+class AppState(Base):
+    """Small key/value store for worker bookkeeping (e.g. the ATS dataset's last check, change and hash)."""
+
+    __tablename__ = "app_state"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class Job(Base):

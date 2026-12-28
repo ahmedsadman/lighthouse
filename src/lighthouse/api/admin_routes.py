@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lighthouse import clock, scheduling
 from lighthouse.auth.deps import get_db, get_or_404, require_admin
 from lighthouse.models import Job, Run, SearchLocation, SearchTitle, Session, TitleChip, User
+from lighthouse.pipeline.boards import board_stats
 
 router = APIRouter(prefix="/api/admin")
 
@@ -169,8 +170,10 @@ async def run_now(db: AsyncSession = Depends(get_db), _: User = Depends(require_
 
 @router.get("/stats")
 async def stats(request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    hours = request.app.state.settings.poll_interval_hours
-    since = clock.utcnow() - STATS_WINDOW
+    settings = request.app.state.settings
+    hours = settings.poll_interval_hours
+    now = clock.utcnow()
+    since = now - STATS_WINDOW
     when = func.coalesce(Run.started_at, Run.queued_at)
     spend, runs = (
         await db.execute(select(func.coalesce(func.sum(Run.cost_usd), 0.0), func.count()).where(when >= since))
@@ -182,4 +185,5 @@ async def stats(request: Request, db: AsyncSession = Depends(get_db), _: User = 
         "spend_30d_usd": spend,
         "runs_30d": runs,
         "jobs_stored": jobs,
+        "boards": await board_stats(db, now, settings.ats_dataset_url),
     }

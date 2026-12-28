@@ -13,6 +13,14 @@ def test_defaults(monkeypatch):
     assert s.database_url == "sqlite+aiosqlite:///data/lighthouse.db"
     assert s.himalayas_api_key == ""
     assert s.openrouter_model == "openai/gpt-6-luna"
+    assert s.ats_dataset_url == "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
+    assert s.ats_dataset_refresh_days == 30
+
+
+def test_empty_ats_dataset_url_is_allowed(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("ATS_DATASET_URL", "")
+    assert Settings(_env_file=None).ats_dataset_url == ""
 
 
 def test_missing_required_env_fails(monkeypatch):

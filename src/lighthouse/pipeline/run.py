@@ -65,11 +65,14 @@ async def _pipeline(db: AsyncSession, ctx: stages.RunContext, sources: Sequence[
                     settings: Settings) -> RunReport:
     await stages.purge(db, ctx, timedelta(days=settings.retention_days))
     await ctx.beat(force=True)
+    await stages.refresh_board_list(db, ctx, settings.ats_dataset_url, settings.ats_dataset_refresh_days)
+    await ctx.beat(force=True)
     await stages.expand_variants(db, ctx)
     await ctx.beat(force=True)
     idx = await stages.build_indexes(db)
     fresh = await stages.fetch_and_store(db, ctx, idx, sources, timedelta(days=settings.lookback_days),
                                          settings.himalayas_api_key)
+    await stages.save_discovered(db, ctx)
     await ctx.beat(force=True)
     retried = await stages.load_pending(db, ctx, idx, {c.job_id for c in fresh})
     passed = await stages.gate_candidates(db, ctx, idx, fresh + retried)
@@ -112,7 +115,7 @@ def _report(ctx: stages.RunContext, status: str, error_summary: str | None) -> R
         tokens_in=ctx.tokens_in,
         tokens_out=ctx.tokens_out,
         cost_usd=ctx.cost_usd,
-        details={"funnel": funnel, "sources": ctx.sources},
+        details={"funnel": funnel, "sources": ctx.sources, "boards": ctx.boards},
         error_summary=error_summary,
     )
 

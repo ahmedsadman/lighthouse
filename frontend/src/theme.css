@@ -174,11 +174,14 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
 .variant-row { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; flex-wrap: wrap; }
 .variant-row b { min-width: 160px; }
 .variant-row .chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 14px; }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
 .stat .k { color: var(--muted); font-size: 12px; }
 .stat .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
 .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
+.stat .note { margin-top: 6px; padding: 4px 8px; border-radius: 8px; font-size: 11.5px; }
+.stat .note.amber { background: var(--amber-bg); color: var(--amber); }
+.boards-line { margin: 0 0 10px; font-size: 12.5px; }
 .tcard tr.detail td { background: #fbfcfa; padding: 14px 18px 16px; }
 .funnel { display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; flex-wrap: wrap; }
 .funnel div { background: #fff; border: 1px solid var(--row); border-radius: 12px; padding: 8px 12px; min-width: 110px; }

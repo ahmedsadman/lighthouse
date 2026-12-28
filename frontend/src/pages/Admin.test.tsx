@@ -5,13 +5,15 @@ import { Admin } from "./Admin";
 
 const ME: Me = { id: 1, email: "root@x.io", is_admin: true, status: "approved", residence_country: null, timezone: null, min_yoe: null, citizenships: [], next_run_at: null, last_updated_at: null };
 const user = (o: object) => ({ id: 2, email: "u@x.io", status: "approved", is_admin: false, residence_country: "PK", created_at: "2026-12-20T00:00:00Z", last_active_at: null, online: false, title_count: 1, location_count: 1, ...o });
-const STATS = { next_run_at: null, interval_hours: 48, spend_30d_usd: 0.41, runs_30d: 15, jobs_stored: 6812 };
+const BOARDS = { active: 9412, total: 9900, by_origin: { dataset: 9400, manual: 48, discovered: 452 }, dataset_checked_at: "2026-12-28T09:00:00+00:00", dataset_changed_at: "2026-12-05T09:00:00+00:00", dataset_stale: false };
+const STATS = { next_run_at: null, interval_hours: 48, spend_30d_usd: 0.41, runs_30d: 15, jobs_stored: 6812, boards: BOARDS };
 const run = (o: object) => ({ id: 10, trigger: "scheduled", status: "ok", queued_at: "2026-12-28T08:59:00Z", started_at: "2026-12-28T09:00:00Z", finished_at: null, duration_seconds: 862, jobs_fetched: 241388, jobs_classified: 214, tokens_in: 512000, tokens_out: 48000, cost_usd: 0.071, details: null, error_summary: null, ...o });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 
 interface Opts {
   users?: () => unknown[];
   runs?: () => unknown[];
+  stats?: object;
   routes?: (method: string, path: string) => Response | undefined;
 }
 function setup(o: Opts = {}) {
@@ -21,7 +23,7 @@ function setup(o: Opts = {}) {
     if (custom) return custom;
     if (path === "/api/admin/users") return json(o.users?.() ?? []);
     if (path.startsWith("/api/admin/runs") && method === "GET") return json(o.runs?.() ?? []);
-    if (path === "/api/admin/stats") return json(STATS);
+    if (path === "/api/admin/stats") return json(o.stats ?? STATS);
     return new Response(null, { status: 204 });
   });
   vi.stubGlobal("fetch", fn);
@@ -146,6 +148,58 @@ test("expanding run shows funnel numbers from details", async () => {
   expect(d.getByText("57")).toBeInTheDocument();
   expect(d.getByText("greenhouse")).toBeInTheDocument();
   expect(d.getByText("162,904")).toBeInTheDocument();
+});
+
+test("company boards card shows active, discovered and the dataset change date", async () => {
+  setup();
+  await openRuns();
+  const card = within((await screen.findByText("Company boards")).closest(".stat") as HTMLElement);
+  expect(await card.findByText("9,412 active")).toBeInTheDocument();
+  expect(card.getByText("452 discovered · dataset changed Dec 5")).toBeInTheDocument();
+  expect(card.queryByRole("note")).toBeNull();
+});
+
+test("company boards card warns when the dataset has not changed for 90+ days", async () => {
+  setup({ stats: { ...STATS, boards: { ...BOARDS, dataset_stale: true, dataset_changed_at: "2026-09-01T00:00:00+00:00" } } });
+  await openRuns();
+  const card = within((await screen.findByText("Company boards")).closest(".stat") as HTMLElement);
+  expect(await card.findByText("452 discovered · dataset changed Sep 1")).toBeInTheDocument();
+  expect(card.getByRole("note")).toHaveTextContent(/no change in 90\+ days/);
+  expect(card.getByRole("note")).toHaveClass("amber");
+});
+
+test("company boards card warns when the dataset was never imported", async () => {
+  setup({ stats: { ...STATS, boards: { ...BOARDS, dataset_stale: true, dataset_changed_at: null, active: 0, by_origin: { dataset: 0, manual: 0, discovered: 0 } } } });
+  await openRuns();
+  const card = within((await screen.findByText("Company boards")).closest(".stat") as HTMLElement);
+  expect(await card.findByText("0 active")).toBeInTheDocument();
+  expect(card.getByText("0 discovered · dataset not imported yet")).toBeInTheDocument();
+  expect(card.getByRole("note")).toHaveTextContent(/not imported yet/);
+});
+
+test("stats without boards (older server) leave the card empty", async () => {
+  const { boards: _omit, ...old } = STATS;
+  setup({ stats: old });
+  await openRuns();
+  await waitFor(() => expect(screen.getByText("6,812")).toBeInTheDocument()); // stats loaded
+  const card = within(screen.getByText("Company boards").closest(".stat") as HTMLElement);
+  expect(card.getByText("—")).toBeInTheDocument();
+});
+
+test("expanded run shows the company boards outcome", async () => {
+  setup({
+    runs: () => [
+      run({ id: 10, details: { funnel: { fetched: 5 }, boards: { dataset: "imported 12 new", discovered: 3 } } }),
+      run({ id: 11, details: { boards: { dataset: "error", dataset_error: "HTTP 503", discovered: 0 } } }),
+    ],
+  });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand run 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand run 11" }));
+  const [ok, failed] = Array.from(document.querySelectorAll("tr.detail")).map((el) => within(el as HTMLElement));
+  expect(ok.getByText("Company boards:")).toBeInTheDocument();
+  expect(ok.getByText(/dataset imported 12 new · 3 discovered/)).toBeInTheDocument();
+  expect(failed.getByText(/dataset error: HTTP 503 · 0 discovered/)).toBeInTheDocument();
 });
 
 test("run without details expands gracefully", async () => {

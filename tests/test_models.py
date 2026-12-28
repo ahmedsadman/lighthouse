@@ -30,7 +30,7 @@ async def pragma(engine, name):
 async def test_all_tables_created(engine):
     names = set(await table_names(engine))
     assert names >= {"users", "sessions", "user_citizenships", "search_locations", "search_titles", "title_chips",
-                     "title_word_counts", "ats_boards", "jobs", "purged_jobs", "runs", "user_jobs"}
+                     "title_word_counts", "ats_boards", "jobs", "purged_jobs", "runs", "user_jobs", "app_state"}
 
 
 async def test_user_status_check_rejects_unknown(session):
@@ -120,3 +120,55 @@ def test_lookup_indexes_declared():
         "job_id"]
     assert [c.name for c in next(i for i in Job.__table__.indexes if i.name == "ix_jobs_duplicate_of").columns] == [
         "duplicate_of"]
+
+
+def _alembic(db, *args):
+    env = {"DATABASE_URL": f"sqlite+aiosqlite:///{db}", "PATH": os.environ["PATH"]}
+    r = subprocess.run([sys.executable, "-m", "alembic", *args], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_migration_0002_keeps_boards_and_accepts_discovered(tmp_path):
+    """0001 is already applied on running installs: 0002 must upgrade them in place without losing rows."""
+    db = tmp_path / "old.db"
+    _alembic(db, "upgrade", "0001")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO ats_boards (id, ats, slug, host, origin, active, last_fetched_at, consecutive_failures) "
+            "VALUES (7, 'lever', 'palantir', 'eu', 'manual', 0, '2026-12-20 10:00:00', 2), "
+            "(9, 'greenhouse', 'stripe', 'global', 'dataset', 1, NULL, 0)"))
+        conn.execute(sa.text(
+            "INSERT INTO jobs (source, source_job_id, url, title_raw, description_z, content_hash, ats_board_id) "
+            "VALUES ('lever', 'j1', 'u', 't', x'00', 'h', 7)"))
+    eng.dispose()
+    _alembic(db, "upgrade", "head")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        rows = conn.execute(sa.text("SELECT * FROM ats_boards ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [
+            (7, "lever", "palantir", "eu", "manual", 0, "2026-12-20 10:00:00", 2),
+            (9, "greenhouse", "stripe", "global", "dataset", 1, None, 0),
+        ]
+        assert conn.execute(sa.text("SELECT ats_board_id FROM jobs")).scalar() == 7
+        jobs_sql = conn.execute(sa.text("SELECT sql FROM sqlite_master WHERE name = 'jobs'")).scalar()
+        assert "REFERENCES ats_boards" in jobs_sql
+        conn.execute(sa.text("INSERT INTO ats_boards (ats, slug, origin) VALUES ('ashby', 'ramp', 'discovered')"))
+        conn.execute(sa.text("INSERT INTO app_state (key, value, updated_at) VALUES ('k', 'v', '2026-12-29')"))
+    with pytest.raises(IntegrityError), eng.begin() as conn:
+        conn.execute(sa.text("INSERT INTO ats_boards (ats, slug, origin) VALUES ('ashby', 'x', 'weird')"))
+    with pytest.raises(IntegrityError), eng.begin() as conn:
+        conn.execute(sa.text("INSERT INTO ats_boards (ats, slug, origin) VALUES ('ashby', 'ramp', 'manual')"))
+    with pytest.raises(IntegrityError), eng.begin() as conn:
+        conn.execute(sa.text("INSERT INTO ats_boards (ats, slug, origin) VALUES ('workable', 'x', 'manual')"))
+    eng.dispose()
+
+
+async def test_board_origin_check_accepts_discovered(session):
+    from lighthouse.models import AtsBoard
+
+    session.add(AtsBoard(ats="ashby", slug="ramp", origin="discovered"))
+    await session.flush()
+    session.add(AtsBoard(ats="ashby", slug="x", origin="weird"))
+    with pytest.raises(IntegrityError):
+        await session.flush()

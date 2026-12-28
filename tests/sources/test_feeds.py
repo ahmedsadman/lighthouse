@@ -23,6 +23,20 @@ HN_ITEM = "https://hn.algolia.com/api/v1/items/"
 WWR = "https://weworkremotely.com/remote-jobs.rss"
 
 
+class FakeSleep:
+    """Records requested pauses instead of sleeping."""
+
+    def __init__(self):
+        self.calls: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.calls.append(seconds)
+
+
+def arbeitnow(sleep=None) -> ArbeitnowSource:
+    return ArbeitnowSource(sleep=sleep or FakeSleep())
+
+
 def load(name):
     return json.loads((FIXTURES / name).read_text())
 
@@ -135,7 +149,7 @@ async def test_arbeitnow_visa_tag_applied_and_merged():
         mock.get(f"{ARB}?visa_sponsorship=true&page=2").respond(200, json={"data": [], "links": {"next": None}})
         mock.get(f"{ARB}?visa_sponsorship=true").respond(200, json=load("arbeitnow_visa.json"))
         mock.get(ARB).respond(200, json=load("arbeitnow.json"))
-        (batch,) = await run(ArbeitnowSource())
+        (batch,) = await run(arbeitnow())
     by_id = {j.source_job_id: j for j in batch.jobs}
     visa_slugs = [d["slug"] for d in load("arbeitnow_visa.json")["data"]]
     assert set(by_id) == {*visa_slugs, "general-only-job-1"}
@@ -150,8 +164,54 @@ async def test_arbeitnow_pagination_stops_after_20_pages():
     page = {"data": [], "links": {"next": f"{ARB}?page=2"}}
     with respx.mock() as mock:
         route = mock.get(url__startswith=ARB).respond(200, json=page)
-        await run(ArbeitnowSource())
+        await run(arbeitnow())
     assert route.call_count == 40  # 20 pages per feed
+
+
+async def test_arbeitnow_pauses_about_a_second_between_page_requests():
+    sleep = FakeSleep()
+    with respx.mock() as mock:
+        mock.get(f"{ARB}?visa_sponsorship=true&page=2").respond(200, json={"data": [], "links": {"next": None}})
+        mock.get(f"{ARB}?visa_sponsorship=true").respond(200, json=load("arbeitnow_visa.json"))
+        mock.get(ARB).respond(200, json=load("arbeitnow.json"))
+        await run(arbeitnow(sleep))
+    assert sleep.calls == [1.0, 1.0]  # 3 requests, a pause between each (none before the first)
+
+
+def _arb_429(retry_after=None):
+    return httpx.Response(429, headers={} if retry_after is None else {"Retry-After": retry_after})
+
+
+@pytest.mark.parametrize("header, wait", [("2", 2.0), ("120", 30.0), (None, 5.0), ("soon", 5.0), ("-3", 0.0)])
+async def test_arbeitnow_429_honors_retry_after_capped(header, wait):
+    sleep = FakeSleep()
+    with respx.mock() as mock:
+        visa = mock.get(f"{ARB}?visa_sponsorship=true").mock(side_effect=[
+            _arb_429(header), httpx.Response(200, json={"data": [], "links": {}})])
+        mock.get(ARB).respond(200, json=load("arbeitnow.json"))
+        (batch,) = await run(arbeitnow(sleep))
+    assert visa.call_count == 2 and batch.error is None and batch.jobs
+    assert sleep.calls == [wait, 1.0]
+
+
+async def test_arbeitnow_gives_up_after_three_429_retries_and_keeps_jobs():
+    sleep = FakeSleep()
+    with respx.mock() as mock:
+        mock.get(f"{ARB}?visa_sponsorship=true").respond(200, json={
+            **load("arbeitnow_visa.json"), "links": {"next": f"{ARB}?visa_sponsorship=true&page=2"}})
+        page2 = mock.get(f"{ARB}?visa_sponsorship=true&page=2").mock(return_value=_arb_429("1"))
+        mock.get(ARB).mock(return_value=_arb_429("1"))
+        (batch,) = await run(arbeitnow(sleep))
+    assert page2.call_count == 4  # first try + 3 retries
+    assert batch.error == "HTTP 429" and batch.status == 429
+    assert {j.source_job_id for j in batch.jobs} == {d["slug"] for d in load("arbeitnow_visa.json")["data"]}
+    assert sleep.calls == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # pause, 3 waits, pause, 3 waits
+
+
+def test_arbeitnow_default_sleep_is_asyncio_sleep():
+    import asyncio
+
+    assert ArbeitnowSource()._sleep is asyncio.sleep
 
 
 def mock_hn(mock):
@@ -231,7 +291,7 @@ async def test_wwr_parses_items():
     assert plain.company is None and plain.title == "Plain Title No Colon" and plain.description == "Hello"
 
 
-@pytest.mark.parametrize("source", [HimalayasSource(), ArbeitnowSource(), HNSource(), WWRSource()])
+@pytest.mark.parametrize("source", [HimalayasSource(), arbeitnow(), HNSource(), WWRSource()])
 async def test_feed_http_error_yields_error_batch_and_no_raise(source):
     with respx.mock() as mock:
         mock.get(url__regex=r".*").respond(500)
@@ -241,3 +301,13 @@ async def test_feed_http_error_yields_error_batch_and_no_raise(source):
         mock.get(url__regex=r".*").mock(side_effect=httpx.ConnectError("boom"))
         batches = await run(source, titles=["x"])
     assert len(batches) == 1 and batches[0].error
+
+
+def test_retry_after_accepts_http_dates():
+    from email.utils import format_datetime
+
+    from lighthouse.sources.arbeitnow import retry_after_seconds
+
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=12), usegmt=True)
+    assert 9 <= retry_after_seconds(soon) <= 12
+    assert retry_after_seconds(format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)) == 30.0

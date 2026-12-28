@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { ApiError, apiMessage, request } from "../api";
 import { Notice } from "../components/Notice";
 import { useLatestRequest, useMounted } from "../hooks";
-import { formatStamp, hoursUntil } from "../time";
+import { formatDay, formatStamp, hoursUntil } from "../time";
 
 interface SourceStats {
   fetched?: number;
@@ -12,9 +12,15 @@ interface SourceStats {
   errors?: number;
   seconds?: number;
 }
+interface RunBoards {
+  dataset?: string;
+  dataset_error?: string;
+  discovered?: number;
+}
 interface RunDetails {
   funnel?: Record<string, number>;
   sources?: Record<string, SourceStats>;
+  boards?: RunBoards;
 }
 export interface Run {
   id: number;
@@ -37,6 +43,15 @@ interface Stats {
   spend_30d_usd: number;
   runs_30d: number;
   jobs_stored: number;
+  boards?: BoardStats;
+}
+interface BoardStats {
+  active: number;
+  total: number;
+  by_origin: { dataset: number; manual: number; discovered: number };
+  dataset_checked_at: string | null;
+  dataset_changed_at: string | null;
+  dataset_stale: boolean;
 }
 
 const POLL_MS = 10_000;
@@ -74,10 +89,41 @@ function duration(s: number | null | undefined): string {
   return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s`;
 }
 
+function boardsOutcome(b: RunBoards): string {
+  const dataset = b.dataset ? `dataset ${b.dataset}${b.dataset_error ? `: ${b.dataset_error}` : ""}` : null;
+  return [dataset, `${num(b.discovered ?? 0)} discovered`].filter(Boolean).join(" · ");
+}
+
+function BoardsCard({ boards }: { boards: BoardStats | undefined }) {
+  const changed = boards?.dataset_changed_at ? `dataset changed ${formatDay(boards.dataset_changed_at)}` : "dataset not imported yet";
+  return (
+    <div class="stat">
+      <div class="k">Company boards</div>
+      <div class="v">
+        {boards ? (
+          <>
+            {num(boards.active)} active <small>{num(boards.by_origin.discovered)} discovered · {changed}</small>
+          </>
+        ) : (
+          "—"
+        )}
+      </div>
+      {boards?.dataset_stale && (
+        <div class="note amber" role="note">
+          {boards.dataset_changed_at
+            ? "Dataset: no change in 90+ days, it may no longer be updated. Discovery keeps the list growing."
+            : "Dataset not imported yet; it is downloaded at the start of the next run."}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunDetail({ run }: { run: Run }) {
   const funnel = run.details?.funnel;
   const sources = Object.entries(run.details?.sources ?? {});
-  if (!funnel && sources.length === 0) {
+  const boards = run.details?.boards;
+  if (!funnel && sources.length === 0 && !boards) {
     return (
       <tr class="detail">
         <td colSpan={9} class="muted">
@@ -90,6 +136,11 @@ function RunDetail({ run }: { run: Run }) {
   return (
     <tr class="detail">
       <td colSpan={9}>
+        {boards && (
+          <p class="boards-line">
+            <b>Company boards:</b> {boardsOutcome(boards)}
+          </p>
+        )}
         {stages.length > 0 && (
           <div class="funnel">
             {stages.map(([k, label], i) => (
@@ -229,6 +280,7 @@ export function AdminRuns() {
           <div class="k">Jobs stored</div>
           <div class="v">{stats ? <>{num(stats.jobs_stored)} <small>≤ 90 days</small></> : "—"}</div>
         </div>
+        <BoardsCard boards={stats?.boards} />
       </div>
       <div class="tcard">
         <table>

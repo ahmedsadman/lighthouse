@@ -18,6 +18,7 @@ from lighthouse.matching.index import TitleIndex, build_index, count_words, matc
 from lighthouse.matching.normalize import chip_key, chip_vocabulary
 from lighthouse.models import (AtsBoard, Job, SearchLocation, SearchTitle, TitleChip, TitleWordCount, User,
                                UserCitizenship, UserJob)
+from lighthouse.pipeline.boards import add_discovered, discover, refresh_dataset
 from lighthouse.pipeline.closure import close_missing, record_board_result
 from lighthouse.pipeline.dedup import dedup_key
 from lighthouse.pipeline.eligibility import ClassifiedJob, UserProfile, evaluate, location_prefilter
@@ -27,6 +28,7 @@ from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJo
 from lighthouse.pipeline.purge import purge_old
 from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, lookup_known, purged_keys, touch_seen,
                                       upsert_jobs)
+from lighthouse.sources.ats_import import SUPPORTED_ATS
 from lighthouse.sources.base import (ARBEITNOW_VISA_TAG, BoardRef, FetchBatch, FetchContext, RawJob, Source,
                                      within_lookback)
 from lighthouse.sources.http import make_client
@@ -69,6 +71,8 @@ class RunContext:
     sources: dict[str, dict] = field(default_factory=dict)
     word_counts: Counter = field(default_factory=Counter)
     complete_boards: list[int] = field(default_factory=list)
+    boards: dict = field(default_factory=dict)  # details.boards: dataset outcome and discovered count
+    discovered: set[tuple[str, str, str]] = field(default_factory=set)  # (ats, slug, host) seen in other sources
     users_with_new: set[int] = field(default_factory=set)
     tokens_in: int = 0
     tokens_out: int = 0
@@ -175,6 +179,19 @@ def _chunks(items: list, size: int = CHUNK):
 
 async def purge(db: AsyncSession, ctx: RunContext, retention: timedelta) -> None:
     await purge_old(db, ctx.now, retention)
+
+
+# ─── 1b. Company boards ─────────────────────────────────────────────────
+
+
+async def refresh_board_list(db: AsyncSession, ctx: RunContext, dataset_url: str, refresh_days: int) -> None:
+    """Import the boards dataset when due, before the fetch inputs are built (new boards are fetched this run)."""
+    ctx.boards = {**await refresh_dataset(db, dataset_url, refresh_days, ctx.now), "discovered": 0}
+
+
+async def save_discovered(db: AsyncSession, ctx: RunContext) -> None:
+    """Add the board links found in non-ATS jobs this run as `discovered` boards (fetched from the next run)."""
+    ctx.boards["discovered"] = await add_discovered(db, ctx.discovered)
 
 
 # ─── 2. Variants ────────────────────────────────────────────────────────
@@ -329,6 +346,9 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     stats["fetched"] += len(batch.jobs)
     ctx.funnel["fetched"] += len(batch.jobs)
     ctx.word_counts.update(count_words(j.title for j in batch.jobs))
+    if batch.source not in SUPPORTED_ATS:
+        for job in batch.jobs:
+            ctx.discovered |= discover(f"{job.url}\n{job.description}")
 
     keyed: dict[tuple[str, str], RawJob] = {}
     skipped_urls = 0
