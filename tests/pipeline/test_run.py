@@ -910,10 +910,10 @@ async def test_board_links_in_other_sources_become_discovered_boards(engine, ses
     assert report.details["boards"]["discovered"] == 3
     boards = await _all_boards(session)
     assert {k: (b.origin, b.host) for k, b in boards.items() if b.origin == "discovered"} == {
-        ("lever", "acme"): ("discovered", "global"), ("greenhouse", "kestrel"): ("discovered", "global"),
-        ("lever", "n26"): ("discovered", "eu")}
+        ("lever", "Acme"): ("discovered", "global"), ("greenhouse", "kestrel"): ("discovered", "global"),
+        ("lever", "n26"): ("discovered", "eu")}  # Lever keeps the slug's case; 'acme' is the same board
     assert boards[("lever", "gone")].active is False and ("ashby", "other") not in boards
     assert first.contexts[0].boards == []  # discovered boards are fetched from the next run on
     await run_once(engine, session, [first], FakeLLM())
     assert {(b.ats, b.slug) for b in first.contexts[1].boards} == {
-        ("lever", "acme"), ("greenhouse", "kestrel"), ("lever", "n26")}
+        ("lever", "Acme"), ("greenhouse", "kestrel"), ("lever", "n26")}

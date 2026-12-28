@@ -44,7 +44,7 @@ async def import_ats(db: AsyncSession, rows: Iterable[dict]) -> int:
     """Upsert dataset boards (greenhouse/ashby/lever only). Returns the number of new boards.
 
     Existing rows are left untouched: `manual` and `discovered` rows are never modified or deleted, and a
-    deactivated board is never reactivated. Slugs are matched case-insensitively (discovery stores them lowercased).
+    deactivated board is never reactivated. Slugs are matched case-insensitively.
     """
     existing = await existing_board_keys(db)
     new: list[dict] = []

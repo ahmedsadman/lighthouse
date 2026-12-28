@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 import httpx
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse.models import BOARD_ORIGINS, AppState, AtsBoard
@@ -93,7 +94,8 @@ async def _is_fresh(db: AsyncSession, refresh_days: int, now: datetime) -> bool:
 async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: datetime) -> dict:
     """Download and merge the dataset when due. Returns the run's `details.boards` dataset fields.
 
-    A failed download (network, non-200, unparseable) is logged and reported, never raised; the list is kept.
+    A failed download (network, non-200, unparseable) or a database error while merging is logged and reported,
+    never raised; the list is kept (a failed merge is rolled back).
     """
     url = url.strip()
     if not url:
@@ -106,6 +108,11 @@ async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: da
         if resp.status_code != 200:
             raise ValueError(f"HTTP {resp.status_code}")
         result = await apply_dataset(db, resp.content, now)
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        error = f"{type(exc).__name__}: {exc}"
+        log.warning("ATS dataset import from %s failed: %s; keeping the current board list", url, error)
+        return {"dataset": "error", "dataset_error": error[:500]}
     except (httpx.HTTPError, ValueError) as exc:
         error = f"{type(exc).__name__}: {exc}" if isinstance(exc, httpx.HTTPError) else str(exc)
         log.warning("ATS dataset download from %s failed: %s; keeping the current board list", url, error)
@@ -119,7 +126,8 @@ async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: da
 
 # ─── Discovery ──────────────────────────────────────────────────────────
 
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,99}$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,99}$", re.IGNORECASE)
+_CASE_SENSITIVE = frozenset({"lever"})  # Lever slugs are fetched as written; Greenhouse/Ashby ignore case
 # Capture everything slug-like (including characters that make a slug invalid, like '%'), then validate, so an
 # encoded or unusual path is rejected instead of being truncated to a different company's slug.
 _SLUG = r"([\w.%~+-]+)"
@@ -140,30 +148,35 @@ _NOT_SLUGS = frozenset({"embed"})  # path segments that are not company slugs
 
 
 def discover(text: str) -> set[tuple[str, str, str]]:
-    """(ats, slug, host) of the company-board links in `text`. Slugs are lowercased and validated."""
+    """(ats, slug, host) of the company-board links in `text`, validated. Greenhouse and Ashby slugs are
+    lowercased; Lever slugs keep the case seen in the link (the first spelling wins when several differ only by
+    case)."""
     lowered = text.lower()
     if not any(marker in lowered for marker in _MARKERS):
         return set()
-    found = set()
+    found: dict[tuple[str, str], tuple[str, str, str]] = {}
     for ats, host, pattern in _PATTERNS:
         for match in pattern.finditer(text):
-            slug = match.group(1).lower().rstrip(".")
-            if slug not in _NOT_SLUGS and _SLUG_RE.match(slug):
-                found.add((ats, slug, host))
-    return found
+            slug = match.group(1).rstrip(".")
+            if ats not in _CASE_SENSITIVE:
+                slug = slug.lower()
+            if slug.lower() not in _NOT_SLUGS and _SLUG_RE.match(slug):
+                found.setdefault((ats, slug.lower()), (ats, slug, host))
+    return set(found.values())
 
 
 async def add_discovered(db: AsyncSession, found: Iterable[tuple[str, str, str]]) -> int:
-    """Insert boards not in the list yet (any origin, active or not) as `discovered`. Returns how many."""
+    """Insert boards not in the list yet (any origin, active or not; slugs compared case-insensitively) as
+    `discovered`. Returns how many."""
     found = sorted(set(found))
     if not found:
         return 0
     existing = await existing_board_keys(db)
     added = 0
     for ats, slug, host in found:
-        if (ats, slug) not in existing:
+        if (ats, slug.lower()) not in existing:
             db.add(AtsBoard(ats=ats, slug=slug, host=host, origin="discovered"))
-            existing.add((ats, slug))
+            existing.add((ats, slug.lower()))
             added += 1
     await db.commit()
     return added

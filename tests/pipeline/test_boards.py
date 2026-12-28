@@ -122,6 +122,25 @@ async def test_network_error_is_recorded(session, fixed_now):
     assert result == {"dataset": "error", "dataset_error": "ConnectError: boom"}
 
 
+async def test_database_error_during_import_is_recorded_not_raised(session, fixed_now, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    session.add(AtsBoard(ats="greenhouse", slug="kept", origin="dataset"))
+    await session.commit()
+
+    async def locked(db, rows):
+        raise OperationalError("INSERT INTO ats_boards ...", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(boards, "import_ats", locked)
+    with respx.mock() as mock:
+        mock.get(URL).respond(200, content=CSV)
+        result = await refresh_dataset(session, URL, 30, fixed_now.now)
+    assert result["dataset"] == "error" and "OperationalError" in result["dataset_error"]
+    assert "database is locked" in result["dataset_error"]
+    assert set(await _boards(session)) == {("greenhouse", "kept")}  # session rolled back and still usable
+    assert "ats_dataset_checked_at" not in await _state(session)  # retried next run
+
+
 async def test_merge_never_touches_manual_discovered_or_deactivated_rows(session, fixed_now):
     session.add_all([
         AtsBoard(ats="greenhouse", slug="stripe", origin="manual", host="eu", active=False),
@@ -158,6 +177,9 @@ async def test_import_matches_existing_slugs_case_insensitively(session):
     ("https://jobs.ashbyhq.com/ramp/4f1c-uuid", {("ashby", "ramp", "global")}),
     ("(see jobs.lever.co/palantir/abc-123/apply)", {("lever", "palantir", "global")}),
     ("https://jobs.eu.lever.co/n26/xyz", {("lever", "n26", "eu")}),
+    ("https://jobs.lever.co/AcmeCo/123", {("lever", "AcmeCo", "global")}),  # Lever slugs keep their case
+    ("jobs.lever.co/AcmeCo/1 and jobs.lever.co/acmeco/2", {("lever", "AcmeCo", "global")}),  # first seen wins
+    ("jobs.ashbyhq.com/Ramp/1 and jobs.ashbyhq.com/ramp/2", {("ashby", "ramp", "global")}),
     ("Read more at boards.greenhouse.io/acme.", {("greenhouse", "acme", "global")}),
     ("job: jobs.ashbyhq.com/my.co_x-1 and jobs.ashbyhq.com/my.co_x-1/2", {("ashby", "my.co_x-1", "global")}),
 ])
@@ -178,6 +200,14 @@ def test_discover_finds_board_links(text, expected):
 ])
 def test_discover_rejects_invalid_or_foreign_links(text):
     assert discover(text) == set()
+
+
+async def test_add_discovered_matches_case_insensitively_and_keeps_lever_case(session):
+    session.add(AtsBoard(ats="lever", slug="known", origin="dataset"))
+    await session.commit()
+    found = {("lever", "Known", "global"), ("lever", "AcmeCo", "global"), ("lever", "acmeco", "global")}
+    assert await add_discovered(session, found) == 1
+    assert {s for a, s in await _boards(session) if a == "lever"} == {"known", "AcmeCo"}
 
 
 async def test_add_discovered_inserts_only_unknown_boards(session):
