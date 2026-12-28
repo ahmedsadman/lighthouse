@@ -1,0 +1,139 @@
+"""Source framework: shared job/batch types, HTML cleanup and lookback filtering."""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+
+import httpx
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+_BLOCK_TAGS = ("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "blockquote", "section", "pre")
+
+
+@dataclass(frozen=True)
+class RawJob:
+    source: str
+    source_job_id: str
+    url: str
+    title: str
+    company: str | None
+    location: str | None
+    description: str
+    posted_at: datetime | None
+    remote_flag: bool | None
+    tags: tuple[str, ...] = ()
+    ats_board_id: int | None = None
+
+
+@dataclass
+class FetchBatch:
+    source: str
+    jobs: list[RawJob] = field(default_factory=list)
+    board_id: int | None = None
+    complete: bool = False
+    error: str | None = None
+    status: int | None = None
+    detected_host: str | None = None
+
+
+@dataclass(frozen=True)
+class BoardRef:
+    id: int
+    ats: str
+    slug: str
+    host: str = "global"
+
+
+@dataclass
+class FetchContext:
+    http: httpx.AsyncClient
+    boards: list[BoardRef]
+    titles: list[str]
+    countries: frozenset[str]
+    lookback: timedelta
+    now: datetime
+    himalayas_key: str = ""
+
+
+class Source(Protocol):
+    name: str
+
+    def fetch(self, ctx: FetchContext) -> AsyncIterator[FetchBatch]: ...
+
+
+def html_to_text(html: str) -> str:
+    """Plain text from HTML, keeping paragraph and list-item breaks."""
+    if not html or not html.strip():
+        return ""
+    tree = HTMLParser(html)
+    for tag in ("script", "style"):
+        for node in tree.css(tag):
+            node.decompose()
+    for node in tree.css("li"):
+        node.insert_before("\n- ")
+    for node in tree.css(",".join(_BLOCK_TAGS)):
+        node.insert_after("\n")
+    text = tree.body.text(strip=False) if tree.body is not None else tree.text(strip=False)
+    text = text.replace("\xa0", " ")
+    return "\n".join(line for line in (" ".join(raw.split()) for raw in text.splitlines()) if line)
+
+
+def within_lookback(job: RawJob, now: datetime, lookback: timedelta) -> bool:
+    """Keep jobs with unknown posting date (recall over precision) or posted within the lookback window."""
+    return job.posted_at is None or job.posted_at >= now - lookback
+
+
+def clean_posted_at(value: datetime | None, now: datetime) -> datetime | None:
+    """Normalise to UTC; dates more than a day in the future are treated as unknown."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    value = value.astimezone(UTC)
+    return None if value > now + timedelta(days=1) else value
+
+
+def parse_iso(raw: object, now: datetime) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return clean_posted_at(datetime.fromisoformat(raw.strip()), now)
+    except ValueError:
+        return None
+
+
+def slug_company(slug: str) -> str:
+    return slug.replace("-", " ").replace("_", " ").title()
+
+
+def str_or_none(value: object) -> str | None:
+    if isinstance(value, (str, int)) and not isinstance(value, bool):
+        text = str(value).strip()
+        return text or None
+    return None
+
+
+async def fetch_boards(
+    ctx: FetchContext, ats: str, fetch_one: Callable[[FetchContext, BoardRef], Awaitable[FetchBatch]]
+) -> AsyncIterator[FetchBatch]:
+    """Fetch this ATS's boards concurrently, yielding each batch as it completes.
+
+    A failing board never raises: it yields an incomplete batch carrying the error.
+    """
+    boards = [b for b in ctx.boards if b.ats == ats]
+
+    async def guarded(board: BoardRef) -> FetchBatch:
+        try:
+            return await fetch_one(ctx, board)
+        except (httpx.HTTPError, ValueError) as exc:
+            return FetchBatch(source=ats, board_id=board.id, error=f"{type(exc).__name__}: {exc}")
+
+    tasks = [asyncio.ensure_future(guarded(b)) for b in boards]
+    try:
+        for done in asyncio.as_completed(tasks):
+            yield await done
+    finally:
+        for t in tasks:
+            t.cancel()

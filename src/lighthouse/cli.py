@@ -1,7 +1,10 @@
 import argparse
 import asyncio
+import csv
 import getpass
+import io
 import sys
+from pathlib import Path
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -11,6 +14,8 @@ from lighthouse.api.schemas import MIN_PASSWORD_LENGTH
 from lighthouse.auth.passwords import hash_password
 from lighthouse.db import make_engine, make_session_factory
 from lighthouse.models import Session, User
+from lighthouse.sources.ats_import import SUPPORTED_ATS, add_manual_board, import_ats
+from lighthouse.sources.http import make_client
 
 
 def _password(args) -> str:
@@ -31,11 +36,37 @@ def _parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_)
         p.add_argument("email")
         p.add_argument("--password", help="non-interactive; omit to be prompted")
+    p = sub.add_parser("import-ats", help="import the ATS company list (boards.csv) from a file path or URL")
+    p.add_argument("source", metavar="PATH_OR_URL")
+    p = sub.add_parser("add-board", help="add an ATS board manually")
+    p.add_argument("ats", choices=SUPPORTED_ATS)
+    p.add_argument("slug")
     return parser
+
+
+async def _read_dataset(source: str) -> str:
+    if source.startswith(("http://", "https://")):
+        async with make_client() as client:
+            resp = await client.get(source)
+            resp.raise_for_status()
+            return resp.text
+    return Path(source).read_text(encoding="utf-8")
+
+
+async def _board_command(args, engine: AsyncEngine) -> None:
+    async with make_session_factory(engine)() as db:
+        if args.command == "import-ats":
+            rows = list(csv.DictReader(io.StringIO(await _read_dataset(args.source))))  # columns: ats, slug, ...
+            print(f"import-ats: {await import_ats(db, rows)} new boards ({len(rows)} rows read)")
+        else:
+            await add_manual_board(db, args.ats, args.slug)
+            print(f"add-board: {args.ats}/{args.slug} done")
 
 
 async def run(argv: list[str], engine: AsyncEngine) -> None:
     args = _parser().parse_args(argv)
+    if args.command in ("import-ats", "add-board"):
+        return await _board_command(args, engine)
     email = args.email.strip().lower()
     password = _password(args)
     async with make_session_factory(engine)() as db:
