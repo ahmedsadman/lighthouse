@@ -73,16 +73,30 @@ test("renders badge text per badge value", async () => {
 });
 
 test("approx date rendered with tilde", async () => {
+  // a job without a source date: the API sends its first-seen date as posted_at, flagged approximate
   setup([job({ posted_at_approx: true })]);
   const cell = await screen.findByText(/^~2h ago$/);
   expect(cell).toHaveClass("approx");
 });
 
+test("missing date renders a dash without tilde", async () => {
+  setup([job({ posted_at: null, posted_at_approx: true, yoe_min: 1, yoe_max: 2 })]);
+  await screen.findByText("Backend Engineer");
+  const cell = document.querySelector("td.when");
+  expect(cell).toHaveTextContent(/^—$/);
+});
+
 test("yoe cell formats", async () => {
-  setup([job({ id: 1, yoe_min: 5, yoe_max: null }), job({ id: 2, yoe_min: null, yoe_max: null }), job({ id: 3 })]);
+  setup([
+    job({ id: 1, yoe_min: 5, yoe_max: null }),
+    job({ id: 2, yoe_min: null, yoe_max: null }),
+    job({ id: 3 }),
+    job({ id: 4, yoe_min: null, yoe_max: 3 }),
+  ]);
   await screen.findByText("5+");
   expect(screen.getByText("—")).toBeInTheDocument();
   expect(screen.getByText("3–5")).toBeInTheDocument();
+  expect(screen.getByText("≤3")).toBeInTheDocument();
 });
 
 test("pending user sees approval notice", async () => {

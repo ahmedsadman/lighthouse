@@ -35,6 +35,7 @@ const BADGES: Record<string, { text: string; tone: "relocation" | "remote" | "un
 export function formatYoe(min: number | null, max: number | null): string {
   if (min !== null && max !== null) return `${min}–${max}`;
   if (min !== null) return `${min}+`;
+  if (max !== null) return `≤${max}`;
   return "—";
 }
 
