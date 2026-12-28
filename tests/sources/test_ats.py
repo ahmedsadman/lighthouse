@@ -54,8 +54,24 @@ async def run_source(ats, *, status=200, body=None, host="global"):
 async def test_skips_item_missing_title_or_url(ats):
     (batch,) = await run_source(ats)
     assert len(batch.jobs) == 3  # fixture has a 4th malformed item
-    assert batch.complete is True
+    assert batch.complete is False  # a partial parse must never drive closure
     assert all(j.title and j.url for j in batch.jobs)
+
+
+def clean_greenhouse() -> dict:
+    """Greenhouse fixture without its deliberately malformed item."""
+    body = load("greenhouse_board.json")
+    body["jobs"] = [j for j in body["jobs"] if j.get("title")]
+    return body
+
+
+def clean_lever() -> list:
+    return [j for j in load("lever_board.json") if j.get("text")]
+
+
+async def test_fully_parsed_board_is_complete():
+    (batch,) = await run_source("greenhouse", body=clean_greenhouse())
+    assert batch.complete is True and len(batch.jobs) == 3
 
 
 @pytest.mark.parametrize("ats", CASES)
@@ -205,7 +221,7 @@ async def test_future_date_becomes_none(ats, field, value):
 async def test_lever_eu_fallback_sets_detected_host():
     with respx.mock() as mock:
         mock.get(url__startswith=LEVER_URL).respond(404)
-        eu = mock.get(url__startswith=LEVER_EU_URL).respond(200, json=load("lever_board.json"))
+        eu = mock.get(url__startswith=LEVER_EU_URL).respond(200, json=clean_lever())
         async with make_client() as client:
             ctx = FetchContext(client, [BoardRef(3, "lever", "palantir", "global")], [], frozenset(), timedelta(days=1), NOW, "")
             (batch,) = [b async for b in LeverSource().fetch(ctx)]
@@ -236,7 +252,7 @@ async def test_lever_both_hosts_404_not_complete():
 
 async def test_multiple_boards_yield_one_batch_each_and_only_own_ats():
     with respx.mock() as mock:
-        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").respond(200, json=load("greenhouse_board.json"))
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").respond(200, json=clean_greenhouse())
         mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(500)
         async with make_client() as client:
             boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global"), BoardRef(3, "ashby", "x", "global")]
@@ -296,7 +312,7 @@ async def test_unexpected_exception_in_one_board_does_not_lose_others(monkeypatc
 
     monkeypatch.setattr(GreenhouseSource, "_fetch_board", fetch_board)
     with respx.mock() as mock:
-        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(200, json=load("greenhouse_board.json"))
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(200, json=clean_greenhouse())
         async with make_client() as client:
             boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global")]
             ctx = FetchContext(client, boards, [], frozenset(), timedelta(days=1), NOW, "")
@@ -305,12 +321,12 @@ async def test_unexpected_exception_in_one_board_does_not_lose_others(monkeypatc
     assert batches[2].complete and len(batches[2].jobs) == 3
 
 
-async def test_exploding_item_is_skipped_but_board_stays_complete():
+async def test_exploding_item_is_skipped_and_board_incomplete():
     body = load("lever_board.json")
     body[1]["lists"] = 5  # malformed
     body[2]["categories"] = "oops"
     (batch,) = await run_source("lever", body=body)
-    assert batch.complete is True
+    assert batch.complete is False
     assert body[0]["id"] in {j.source_job_id for j in batch.jobs}
     assert len(batch.jobs) >= 2
 
@@ -325,7 +341,7 @@ async def test_item_raising_in_parse_is_skipped(monkeypatch):
 
     monkeypatch.setattr(AshbySource, "_parse", parse)
     (batch,) = await run_source("ashby")
-    assert batch.complete is True
+    assert batch.complete is False
     assert [j.title for j in batch.jobs] == [
         "Technical Program Manager, Compute Infrastructure",
         "Researcher, Safety Training",

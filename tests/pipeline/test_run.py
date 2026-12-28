@@ -195,11 +195,13 @@ async def test_himalayas_context_uses_approved_titles_and_countries(engine, sess
     session.add(AtsBoard(ats="greenhouse", slug="kestrel", origin="manual"))
     session.add(AtsBoard(ats="lever", slug="gone", origin="manual", active=False))
     await session.commit()
+    await add_user(session, "jp@x", "pending", "Backend Engineer", [("JP", None)], residence="JP")
     src = FakeSource("himalayas", [])
     await run_once(engine, session, [src], FakeLLM())
     ctx = src.contexts[0]
     assert sorted(ctx.titles) == ["Backend Engineer", "Registered Nurse"]
     assert ctx.countries == frozenset({"DE"})
+    assert ctx.residence_countries == frozenset({"EG", "PT"})  # approved users only
     assert [(b.ats, b.slug) for b in ctx.boards] == [("greenhouse", "kestrel")]
     assert ctx.lookback == timedelta(days=60) and ctx.now == fixed_now.now
 

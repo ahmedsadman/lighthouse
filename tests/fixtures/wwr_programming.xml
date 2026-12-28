@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>We Work Remotely: Programming Jobs</title>
+    <link>https://weworkremotely.com/categories/remote-programming-jobs.rss</link>
+    <item>
+      <title>Lemon.io: Senior React Full-stack Developer</title>
+      <region>Anywhere in the World</region>
+      <description>&lt;p&gt;Same posting, also listed in the main feed.&lt;/p&gt;</description>
+      <pubDate>Mon, 28 Dec 2026 08:00:00 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/lemon-io-senior-react-full-stack-developer-9</guid>
+      <link>https://weworkremotely.com/remote-jobs/lemon-io-senior-react-full-stack-developer-9?utm_campaign=remote-programming-jobs</link>
+    </item>
+    <item>
+      <title>Kestrel Pay: Backend Engineer (Go)</title>
+      <region>Europe Only</region>
+      <description>&lt;p&gt;Build payment APIs. Fully remote within Europe.&lt;/p&gt;</description>
+      <pubDate>Sun, 27 Dec 2026 15:00:00 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/kestrel-pay-backend-engineer-go</guid>
+      <link>https://weworkremotely.com/remote-jobs/kestrel-pay-backend-engineer-go</link>
+    </item>
+  </channel>
+</rss>

@@ -3,6 +3,7 @@ import logging
 from urllib.parse import urlencode
 from collections.abc import AsyncIterator
 
+from lighthouse.matching.normalize import chip_key
 from lighthouse.sources.base import FetchBatch, FetchContext, RawJob, epoch_seconds, html_to_text, str_or_none
 from lighthouse.sources.http import get_json
 
@@ -26,9 +27,21 @@ class HimalayasSource:
             batch = FetchBatch(self.name, error=f"{type(exc).__name__}: {exc}")
         yield batch
 
+    @staticmethod
+    def _queries(ctx: FetchContext) -> list[tuple[str, str | None]]:
+        """Page-1 queries in priority order, so the request cap is shared fairly: every title's worldwide query,
+        then country queries round-robin across titles (residence countries first, then relocation targets)."""
+        titles: dict[str, str] = {}
+        for title in ctx.titles:  # one query per normalized title; the shortest wording is the broadest search
+            key = chip_key(title) or title.casefold().strip()
+            if key not in titles or len(title) < len(titles[key]):
+                titles[key] = title
+        ordered = list(titles.values())
+        countries = list(dict.fromkeys([*sorted(ctx.residence_countries), *sorted(ctx.countries)]))
+        return [(t, None) for t in ordered] + [(t, c) for c in countries for t in ordered]
+
     async def _fetch(self, ctx: FetchContext) -> FetchBatch:
-        countries: list[str | None] = [*sorted(ctx.countries), None]  # None = worldwide query
-        queries = [(t, c) for t in ctx.titles for c in countries]
+        queries = self._queries(ctx)
         if not queries:
             return FetchBatch(self.name)
         headers = {"Authorization": f"Bearer {ctx.himalayas_key}"} if ctx.himalayas_key else None
@@ -41,7 +54,7 @@ class HimalayasSource:
         errors: list[str] = []
         status: int | None = None
         sent = 0
-        active = queries  # breadth-first: page 1 of every query, then page 2 of those with more, ...
+        active = queries  # breadth-first: page 1 of every query (in priority order), then page 2 of those with more
         for page in range(1, MAX_PAGES + 1):
             if not active:
                 break

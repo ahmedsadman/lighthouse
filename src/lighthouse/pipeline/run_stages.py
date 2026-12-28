@@ -97,6 +97,7 @@ class Indexes:
     typed_titles: list[str]
     countries: frozenset[str]
     boards: list[BoardRef]
+    residences: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -224,6 +225,7 @@ async def build_indexes(db: AsyncSession) -> Indexes:
         typed_titles=sorted({title.casefold(): title for _, _, title in titles}.values()),
         countries=frozenset(c for ts in targets.values() for c, _ in ts),
         boards=[BoardRef(b.id, b.ats, b.slug, b.host) for b in boards],
+        residences=frozenset(u.residence_country for u in users if u.residence_country),
     )
 
 
@@ -236,7 +238,8 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
     candidates: dict[int, Candidate] = {}
     seen: set[tuple[str, str]] = set()
     async with make_client() as http:
-        fctx = FetchContext(http, idx.boards, idx.typed_titles, idx.countries, lookback, ctx.now, himalayas_key)
+        fctx = FetchContext(http, idx.boards, idx.typed_titles, idx.countries, lookback, ctx.now, himalayas_key,
+                            residence_countries=idx.residences)
         for source in sources:
             stats = ctx.sources.setdefault(
                 source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "seconds": 0.0})

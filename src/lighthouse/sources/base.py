@@ -58,6 +58,7 @@ class FetchContext:
     lookback: timedelta
     now: datetime
     himalayas_key: str = ""
+    residence_countries: frozenset[str] = frozenset()  # approved users' residences (remote search filters)
 
 
 class Source(Protocol):
@@ -139,7 +140,8 @@ def board_batch(
     """Turn one board response into a FetchBatch.
 
     Non-200 / unparseable bodies give an incomplete batch. Items that fail to parse (or raise) are skipped
-    individually; duplicate ids keep the first occurrence.
+    individually and make the batch incomplete, so closure never runs on a partial parse; duplicate ids keep the
+    first occurrence.
     """
     if body is None:
         return FetchBatch(source, board_id=board.id, status=status, error=f"HTTP {status}")
@@ -147,16 +149,22 @@ def board_batch(
     if items is None:
         return FetchBatch(source, board_id=board.id, status=status, error="unexpected response shape")
     jobs: dict[str, RawJob] = {}
+    skipped = 0
     for item in items:
         try:
             job = parse(item)
         except Exception as exc:
             log.debug("%s board %s: skipping unparseable item: %r", source, board.slug, exc)
-            continue
-        if job is not None:
+            job = None
+        if job is None:
+            skipped += 1
+        else:
             jobs.setdefault(job.source_job_id, job)
+    if skipped:
+        log.info("%s board %s: %d unparseable item(s); not closing missing jobs this run", source, board.slug, skipped)
     return FetchBatch(
-        source, list(jobs.values()), board_id=board.id, complete=True, status=status, detected_host=detected_host
+        source, list(jobs.values()), board_id=board.id, complete=not skipped, status=status,
+        detected_host=detected_host,
     )
 
 
