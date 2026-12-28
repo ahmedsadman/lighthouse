@@ -20,7 +20,8 @@ from lighthouse.pipeline.closure import close_missing, record_board_result
 from lighthouse.pipeline.dedup import dedup_key
 from lighthouse.pipeline.eligibility import ClassifiedJob, UserProfile, evaluate, location_prefilter
 from lighthouse.pipeline.gate import gate, looks_remote
-from lighthouse.pipeline.llm import Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError, LLMUsage
+from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError,
+                                    LLMTransientError, LLMUsage)
 from lighthouse.pipeline.purge import purge_old
 from lighthouse.pipeline.store import CHUNK, content_hash, lookup_known, purged_keys, touch_seen, upsert_jobs
 from lighthouse.sources.base import BoardRef, FetchBatch, FetchContext, RawJob, Source, within_lookback
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 CLASSIFY_CONCURRENCY = 4
 MAX_CLS_ATTEMPTS = 3
 HEARTBEAT_SECONDS = 30
+MAX_CONSECUTIVE_TRANSIENT = 5  # then stop calling OpenRouter for this run (like a key-limit stop)
 GATE_COMMIT_EVERY = 500  # short write transactions while the gate's regex work runs
 
 # Source tags that change gate/eligibility outcomes; seeing one added to a known job re-evaluates it.
@@ -62,12 +64,24 @@ class RunContext:
     tokens_out: int = 0
     cost_usd: float = 0.0
     stop_reason: str | None = None
+    transient_streak: int = 0
     _last_beat: float = field(default_factory=time.monotonic)
 
-    def add_usage(self, usage: LLMUsage) -> None:
+    def add_usage(self, usage: LLMUsage | None) -> None:
+        if usage is None:
+            return
         self.tokens_in += usage.tokens_in
         self.tokens_out += usage.tokens_out
         self.cost_usd += usage.cost_usd
+
+    def llm_answered(self) -> None:
+        self.transient_streak = 0
+
+    def llm_transient(self, error: str) -> None:
+        """Count a transient/config error; after MAX_CONSECUTIVE_TRANSIENT in a row, stop classifying."""
+        self.transient_streak += 1
+        if self.transient_streak >= MAX_CONSECUTIVE_TRANSIENT and self.stop_reason is None:
+            self.stop_reason = f"{self.transient_streak} consecutive transient OpenRouter errors; last: {error}"
 
     async def beat(self, force: bool = False) -> None:
         """Call the worker's heartbeat between stages (force) and at most every HEARTBEAT_SECONDS otherwise."""
@@ -148,9 +162,18 @@ async def expand_variants(db: AsyncSession, ctx: RunContext) -> None:
         except LLMStopError as exc:
             ctx.stop_reason = str(exc)
             return
+        except LLMTransientError as exc:
+            log.warning("variant generation failed for title %d: %s", title_id, exc)
+            ctx.llm_transient(str(exc))
+            if ctx.stop_reason is not None:
+                return
+            continue
         except LLMJobError as exc:
             log.warning("variant generation failed for title %d: %s", title_id, exc)
+            ctx.llm_answered()
+            ctx.add_usage(exc.usage)
             continue
+        ctx.llm_answered()
         ctx.add_usage(usage)
         known = set((await db.execute(
             select(TitleChip.chip_normalized).where(TitleChip.title_id == title_id))).scalars())
@@ -476,10 +499,18 @@ async def classify(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: 
         except LLMStopError as exc:
             ctx.stop_reason = ctx.stop_reason or str(exc)
             return
+        except LLMTransientError as exc:  # not the job's fault: stays pending, attempts unchanged
+            ctx.llm_transient(str(exc))
+            async with lock:
+                await _record_transient(db, c, str(exc))
+            return
         except LLMJobError as exc:
+            ctx.llm_answered()
+            ctx.add_usage(exc.usage)
             async with lock:
                 await _record_failure(db, c, str(exc))
             return
+        ctx.llm_answered()
         ctx.add_usage(usage)
         async with lock:
             await _save_classification(db, ctx, idx, c, result)
@@ -506,6 +537,12 @@ async def _record_failure(db: AsyncSession, c: Candidate, error: str) -> None:
         cls_attempts=attempts, cls_status=status, cls_error=error[:500]))
     await db.commit()
     log.warning("classification failed for job %d (attempt %d): %s", c.job_id, attempts, error)
+
+
+async def _record_transient(db: AsyncSession, c: Candidate, error: str) -> None:
+    await db.execute(update(Job).where(Job.id == c.job_id).values(cls_error=error[:500]))
+    await db.commit()
+    log.warning("classification of job %d hit a transient error: %s", c.job_id, error)
 
 
 def _classification_values(cls: Classification) -> dict:

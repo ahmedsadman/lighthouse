@@ -10,8 +10,10 @@ from lighthouse.pipeline.llm import (
     LLMClient,
     LLMJobError,
     LLMStopError,
+    LLMTransientError,
     LLMUsage,
     build_classification_schema,
+    make_llm_client,
 )
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -224,6 +226,67 @@ async def test_other_errors_raise_job_error(client, status):
     respx.post(URL).mock(return_value=httpx.Response(status, text="boom"))
     with pytest.raises(LLMJobError):
         await client.classify(JOB)
+
+
+@pytest.mark.parametrize("status", [400, 404, 408, 429, 500, 502, 503])
+@respx.mock
+async def test_transient_and_config_statuses_raise_transient_error(client, status):
+    body = {"error": {"code": status, "message": "Provider returned error"}}
+    respx.post(URL).mock(return_value=httpx.Response(status, json=body))
+    with pytest.raises(LLMTransientError, match=rf"{status}.*Provider returned error"):
+        await client.classify(JOB)
+
+
+@pytest.mark.parametrize("exc", [httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
+@respx.mock
+async def test_timeouts_and_transport_errors_are_transient(client, exc):
+    respx.post(URL).mock(side_effect=exc)
+    with pytest.raises(LLMTransientError):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_error_body_with_200_is_transient(client):
+    respx.post(URL).mock(return_value=httpx.Response(200, json={"error": {"code": 502, "message": "upstream"}}))
+    with pytest.raises(LLMTransientError, match="upstream"):
+        await client.classify(JOB)
+
+
+@respx.mock
+async def test_invalid_output_is_not_transient_and_carries_usage(client):
+    bad = dict(CLASSIFICATION, visa_sponsorship="maybe")
+    respx.post(URL).mock(return_value=_resp(json.dumps(bad)))
+    with pytest.raises(LLMJobError) as info:
+        await client.classify(JOB)
+    assert not isinstance(info.value, LLMTransientError)
+    assert info.value.usage == LLMUsage(2400, 250, 0.00031)
+
+
+@respx.mock
+async def test_unparseable_content_carries_usage(client):
+    respx.post(URL).mock(return_value=_resp("not json"))
+    with pytest.raises(LLMJobError) as info:
+        await client.classify(JOB)
+    assert not isinstance(info.value, LLMTransientError) and info.value.usage == LLMUsage(2400, 250, 0.00031)
+
+
+@respx.mock
+async def test_variants_schema_mismatch_carries_usage(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps({"variants": "nope"})))
+    with pytest.raises(LLMJobError) as info:
+        await client.expand_title("Backend Engineer")
+    assert info.value.usage == LLMUsage(2400, 250, 0.00031)
+
+
+async def test_llm_client_has_long_timeout():
+    async with make_llm_client() as http:
+        assert http.timeout == httpx.Timeout(120)
+
+
+def test_prompt_asks_for_english_city_names():
+    from lighthouse.pipeline.llm import CLASSIFY_SYSTEM_PROMPT
+
+    assert "English city names" in CLASSIFY_SYSTEM_PROMPT
 
 
 @respx.mock

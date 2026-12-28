@@ -14,6 +14,7 @@ from lighthouse.matching.geo import REGIONS
 from lighthouse.matching.vocab import SENIORITY
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
+TIMEOUT_SECONDS = 120  # classification of long postings can take a while on slow providers
 MAX_DESCRIPTION_CHARS = 24_000
 MAX_VARIANTS = 20
 
@@ -34,7 +35,7 @@ UTC offsets {min, max}); leave the others empty.
 - titles: every role the post advertises; the first is the primary one (a post may list several roles).
 - requirements: at most 6 short items; technical skills for technical roles, key qualifications otherwise.
 - yoe_min / yoe_max: integers of years of experience, null when not stated.
-- locations: city (or null) and ISO-2 country code. posted_date only if stated (YYYY-MM-DD), else null.
+- locations: city (or null) and ISO-2 country code; use English city names (Munich, not München). posted_date only if stated (YYYY-MM-DD), else null.
 - Use null for anything not stated; do not guess."""
 
 VARIANTS_SYSTEM_PROMPT = """\
@@ -47,7 +48,18 @@ class LLMStopError(Exception):
 
 
 class LLMJobError(Exception):
-    """Failure for this one call (timeout, 5xx, invalid or mismatched JSON)."""
+    """Invalid or mismatched model output for this one call; counts toward the job's attempts.
+
+    `usage` is set when the response was billed (it is added to the run totals all the same)."""
+
+    def __init__(self, message: str, usage: "LLMUsage | None" = None):
+        super().__init__(message)
+        self.usage = usage
+
+
+class LLMTransientError(LLMJobError):
+    """Rate limit, server/provider error, bad request (config), timeout or transport failure. Never counts toward
+    a job's attempts; several in a row stop the run's classification."""
 
 
 @dataclass(frozen=True)
@@ -288,6 +300,39 @@ def build_variants_schema() -> dict:
     return _obj({"variants": {"type": "array", "items": {"type": "string"}}})
 
 
+# HTTP statuses that say nothing about the job itself: rate limits, provider trouble, configuration problems.
+_TRANSIENT_STATUSES = frozenset({400, 404, 408, 409, 425, 429})
+
+
+def _is_transient(status: int) -> bool:
+    return status in _TRANSIENT_STATUSES or status >= 500
+
+
+def _error_message(body: object) -> str:
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        error = error.get("message") or error.get("code")
+    return str(error)[:200] if error else ""
+
+
+def _usage(body: dict) -> LLMUsage:
+    try:
+        usage = body.get("usage") or {}
+        return LLMUsage(
+            int(usage.get("prompt_tokens") or 0),
+            int(usage.get("completion_tokens") or 0),
+            float(usage.get("cost") or 0.0),
+        )
+    except (TypeError, ValueError, AttributeError):
+        logger.warning("unparseable usage in OpenRouter response: %r", body.get("usage"))
+        return LLMUsage(0, 0, 0.0)
+
+
+def make_llm_client() -> httpx.AsyncClient:
+    """The LLM's own HTTP client (sources use a shorter timeout)."""
+    return httpx.AsyncClient(timeout=TIMEOUT_SECONDS, headers={"User-Agent": "Lighthouse/1.0"})
+
+
 def _strip_fences(text: str) -> str:
     text = text.strip()
     m = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL | re.IGNORECASE)
@@ -323,32 +368,30 @@ class LLMClient:
         try:
             resp = await self._http.post(API_URL, json=payload, headers=headers)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            raise LLMJobError(f"request failed: {exc!r}") from exc
-
-        if resp.status_code in (401, 402, 403):
-            raise LLMStopError(f"OpenRouter returned {resp.status_code}")
-        if not resp.is_success:
-            raise LLMJobError(f"OpenRouter returned {resp.status_code}")
+            raise LLMTransientError(f"request failed: {exc!r}") from exc
 
         try:
             body = resp.json()
+        except ValueError:
+            body = None
+        if resp.status_code in (401, 402, 403):
+            raise LLMStopError(f"OpenRouter returned {resp.status_code} {_error_message(body)}".strip())
+        if not resp.is_success:
+            message = f"OpenRouter returned {resp.status_code} {_error_message(body)}".strip()
+            raise (LLMTransientError if _is_transient(resp.status_code) else LLMJobError)(message)
+        if not isinstance(body, dict):
+            raise LLMJobError("unparseable response: body is not a JSON object")
+        if "choices" not in body and body.get("error"):  # provider error reported with HTTP 200
+            raise LLMTransientError(f"OpenRouter returned an error: {_error_message(body)}")
+
+        llm_usage = _usage(body)
+        try:
             content = body["choices"][0]["message"]["content"]
             if not isinstance(content, str):
-                raise LLMJobError("response has no text content")
+                raise LLMJobError("response has no text content", llm_usage)
             data = json.loads(_strip_fences(content))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-            raise LLMJobError(f"unparseable response: {exc!r}") from exc
-
-        try:
-            usage = body.get("usage") or {}
-            llm_usage = LLMUsage(
-                int(usage.get("prompt_tokens") or 0),
-                int(usage.get("completion_tokens") or 0),
-                float(usage.get("cost") or 0.0),
-            )
-        except (TypeError, ValueError, AttributeError):
-            logger.warning("unparseable usage in OpenRouter response: %r", body.get("usage"))
-            llm_usage = LLMUsage(0, 0, 0.0)
+            raise LLMJobError(f"unparseable response: {exc!r}", llm_usage) from exc
         return data, llm_usage
 
     async def classify(self, job: JobForLLM) -> tuple[Classification, LLMUsage]:
@@ -366,7 +409,7 @@ class LLMClient:
         try:
             return Classification.model_validate(data), usage
         except ValidationError as exc:
-            raise LLMJobError(f"schema mismatch: {exc}") from exc
+            raise LLMJobError(f"schema mismatch: {exc}", usage) from exc
 
     async def expand_title(self, title: str) -> tuple[list[str], LLMUsage]:
         data, usage = await self._call(
@@ -377,7 +420,7 @@ class LLMClient:
         )
         raw = data.get("variants") if isinstance(data, dict) else None
         if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
-            raise LLMJobError("schema mismatch: variants")
+            raise LLMJobError("schema mismatch: variants", usage)
         out: list[str] = []
         for v in raw:
             v = v.strip().lower()
@@ -388,5 +431,5 @@ class LLMClient:
             ):
                 out.append(v)
         if not out:
-            raise LLMJobError("no usable title variants")
+            raise LLMJobError("no usable title variants", usage)
         return out[:MAX_VARIANTS], usage

@@ -11,7 +11,8 @@ from lighthouse.db import make_session_factory
 from lighthouse.matching.normalize import builtin_chips, normalize
 from lighthouse.models import (AtsBoard, Job, PurgedJob, Run, SearchLocation, SearchTitle, TitleChip,
                                TitleWordCount, User, UserJob)
-from lighthouse.pipeline.llm import Classification, LLMJobError, LLMStopError, LLMUsage, Loc, RemoteScope
+from lighthouse.pipeline.llm import (Classification, LLMJobError, LLMStopError, LLMTransientError, LLMUsage, Loc,
+                                    RemoteScope)
 from lighthouse.pipeline.run import RunReport, execute_run
 from lighthouse.sources.base import FetchBatch, RawJob
 
@@ -744,3 +745,72 @@ async def test_gate_commits_in_chunks(monkeypatch):
     ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
     passed = await run_stages.gate_candidates(db, ctx, idx, cands)
     assert len(passed) == 5 and db.executes == 5 and db.commits == 3
+
+
+# ─── LLM resilience ─────────────────────────────────────────────────────
+
+
+def backend_jobs(n):
+    return [raw(str(i), f"Backend Engineer {i}", "Berlin, Germany", "Visa sponsorship.", company=f"Co{i}")
+            for i in range(n)]
+
+
+async def test_transient_errors_do_not_count_attempts(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])
+    for _ in range(4):
+        await run_once(engine, session, [src], FakeLLM(script=[LLMTransientError("OpenRouter returned 429")]))
+    job = await job_by_sid(session, "1")
+    assert (job.cls_attempts, job.cls_status) == (0, "pending") and "429" in job.cls_error
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    assert llm.calls == 1 and await user_jobs(session, users["A"]) == {"Backend Engineer (Berlin)"}
+
+
+async def test_five_consecutive_transient_errors_stop_the_run(engine, session, fixed_now, users,
+                                                              monkeypatch):
+    from lighthouse.pipeline import run_stages
+
+    monkeypatch.setattr(run_stages, "CLASSIFY_CONCURRENCY", 1)
+    errors = [LLMTransientError(f"OpenRouter returned 503: down {i}") for i in range(5)]
+    llm = FakeLLM(script=errors)
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", backend_jobs(8))])],
+                            llm)
+    assert llm.calls == 5 and report.status == "partial"
+    assert "5 consecutive transient OpenRouter errors" in report.error_summary
+    assert "503: down 4" in report.error_summary and "8 jobs left pending" in report.error_summary
+    attempts = set((await session.execute(select(Job.cls_attempts))).scalars())
+    assert attempts == {0}
+
+
+async def test_success_resets_transient_streak(engine, session, fixed_now, users, monkeypatch):
+    from lighthouse.pipeline import run_stages
+
+    monkeypatch.setattr(run_stages, "CLASSIFY_CONCURRENCY", 1)
+    t = lambda: LLMTransientError("OpenRouter returned 429")  # noqa: E731
+    llm = FakeLLM(script=[t(), t(), t(), t(), relocation_cls(), t(), t(), t(), t()])
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", backend_jobs(10))])],
+                            llm)
+    assert report.status == "ok" and llm.calls == 10 and report.jobs_classified == 2
+
+
+async def test_schema_failure_usage_counted_in_totals(engine, session, fixed_now, users):
+    usage = LLMUsage(300, 40, 0.002)
+    llm = FakeLLM(script=[LLMJobError("schema mismatch", usage=usage)])
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], llm)
+    assert (report.tokens_in, report.tokens_out, report.cost_usd) == (300, 40, pytest.approx(0.002))
+    assert (await job_by_sid(session, "1")).cls_attempts == 1
+
+
+async def test_transient_errors_in_variant_generation_stop_after_five(engine, session, fixed_now):
+    for i in range(6):
+        await add_user(session, f"u{i}@x", "approved", f"Title{i} Engineer", [("DE", None)], llm_chip=False)
+
+    class Flaky(FakeLLM):
+        async def expand_title(self, title):
+            self.expanded.append(title)
+            raise LLMTransientError("OpenRouter returned 500")
+
+    llm = Flaky()
+    report = await run_once(engine, session, [], llm)
+    assert len(llm.expanded) == 5 and report.status == "partial"
+    assert "5 consecutive transient OpenRouter errors" in report.error_summary

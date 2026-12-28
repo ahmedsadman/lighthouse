@@ -23,7 +23,7 @@ from lighthouse.config import Settings, get_settings
 from lighthouse.db import make_engine, make_session_factory
 from lighthouse.logging import configure_logging
 from lighthouse.models import Run
-from lighthouse.pipeline.llm import LLMClient
+from lighthouse.pipeline.llm import LLMClient, make_llm_client
 from lighthouse.pipeline.run import execute_run
 from lighthouse.scheduling import last_scheduled_start
 from lighthouse.sources.arbeitnow import ArbeitnowSource
@@ -32,7 +32,6 @@ from lighthouse.sources.base import Source
 from lighthouse.sources.greenhouse import GreenhouseSource
 from lighthouse.sources.himalayas import HimalayasSource
 from lighthouse.sources.hn import HNSource
-from lighthouse.sources.http import make_client
 from lighthouse.sources.lever import LeverSource
 from lighthouse.sources.wwr import WWRSource
 
@@ -223,7 +222,7 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    http = make_client()
+    http = make_llm_client()  # sources build their own client per run
     llm = LLMClient(settings.openrouter_api_key, settings.openrouter_model, http)
     try:
         await run_forever(

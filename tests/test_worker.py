@@ -224,3 +224,29 @@ async def test_migration_pending_against_real_alembic(tmp_path, monkeypatch):
     async with other() as db:
         assert await worker.migration_pending(db, head) is False
         assert await worker.migration_pending(db, None) is True
+
+
+async def test_main_gives_llm_its_own_long_timeout_client(tmp_path, monkeypatch):
+    import httpx
+
+    from lighthouse.config import get_settings
+
+    seen = {}
+
+    async def fake_run_forever(settings, session_factory, poll_seconds=30, *, sources_factory, llm_factory,
+                               stop=None):
+        llm = llm_factory()
+        seen["timeout"] = llm._http.timeout
+        seen["model"] = llm._model
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("SECRET_KEY", "s")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'w.db'}")
+    monkeypatch.setattr(worker, "run_forever", fake_run_forever)
+    monkeypatch.setattr(worker, "configure_logging", lambda: None)
+    get_settings.cache_clear()
+    try:
+        await worker.main()
+    finally:
+        get_settings.cache_clear()
+    assert seen["timeout"] == httpx.Timeout(120)
