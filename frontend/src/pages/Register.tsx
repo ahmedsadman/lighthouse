@@ -14,7 +14,7 @@ export function Register() {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/api/auth/register", { email, password });
+      await request("POST", "/api/auth/register", { email, password }, { skipAuthRedirect: true });
       setDone(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) setError("An account with this email already exists.");

@@ -13,7 +13,12 @@ export function onUnauthorized(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-export async function request<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+export interface RequestOptions {
+  /** Surface a 401 to the caller without triggering the global unauthorized handler (login/register). */
+  skipAuthRedirect?: boolean;
+}
+
+export async function request<T = void>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -28,7 +33,7 @@ export async function request<T = void>(method: string, path: string, body?: unk
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401) unauthorizedHandler?.();
+    if (res.status === 401 && !opts.skipAuthRedirect) unauthorizedHandler?.();
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;

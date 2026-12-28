@@ -1,9 +1,11 @@
 import { useLocation } from "preact-iso";
 import { useState } from "preact/hooks";
 import { ApiError, request } from "../api";
+import { useActions } from "../actions";
 import { Notice } from "../components/Notice";
 
-export function Login({ onLoggedIn }: { onLoggedIn: () => Promise<void> }) {
+export function Login() {
+  const { refresh: onLoggedIn } = useActions();
   const { route } = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -15,7 +17,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => Promise<void> }) {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/api/auth/login", { email, password });
+      await request("POST", "/api/auth/login", { email, password }, { skipAuthRedirect: true });
       await onLoggedIn();
       route("/");
     } catch (err) {
