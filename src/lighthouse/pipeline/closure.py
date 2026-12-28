@@ -31,18 +31,12 @@ async def close_missing(db: AsyncSession, board_id: int, fetched_at: datetime) -
     return res.rowcount
 
 
-async def _close_board_jobs(db: AsyncSession, board_id: int, now: datetime) -> int:
+async def close_board_jobs(db: AsyncSession, board_id: int, now: datetime) -> int:
+    """Close every open job of a (deactivated) board. Does not commit."""
     res = await db.execute(
         update(Job).where(Job.ats_board_id == board_id, Job.closed_at.is_(None)).values(closed_at=now)
     )
     return res.rowcount
-
-
-async def close_board_jobs(db: AsyncSession, board_id: int, now: datetime) -> int:
-    """Close every open job of a (deactivated) board."""
-    n = await _close_board_jobs(db, board_id, now)
-    await db.commit()
-    return n
 
 
 async def record_board_result(db: AsyncSession, batch: FetchBatch, now: datetime, deactivate_after: int = 3) -> None:
@@ -66,5 +60,5 @@ async def record_board_result(db: AsyncSession, batch: FetchBatch, now: datetime
     board.consecutive_failures += 1
     if board.active and board.consecutive_failures >= deactivate_after:
         board.active = False
-        await _close_board_jobs(db, board.id, now)  # same transaction as the deactivation
+        await close_board_jobs(db, board.id, now)  # same transaction as the deactivation
     await db.commit()

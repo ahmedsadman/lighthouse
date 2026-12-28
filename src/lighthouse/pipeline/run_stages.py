@@ -5,11 +5,13 @@ import logging
 import time
 import zlib
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Literal, TypeVar
 
-from sqlalchemy import delete, exists, func, insert, select, update
+from sqlalchemy import Row, case, delete, exists, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse.matching.index import TitleIndex, build_index, count_words, match_title
@@ -23,7 +25,8 @@ from lighthouse.pipeline.gate import gate, looks_remote
 from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError,
                                     LLMTransientError, LLMUsage)
 from lighthouse.pipeline.purge import purge_old
-from lighthouse.pipeline.store import CHUNK, content_hash, lookup_known, purged_keys, touch_seen, upsert_jobs
+from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, lookup_known, purged_keys, touch_seen,
+                                      upsert_jobs)
 from lighthouse.sources.base import BoardRef, FetchBatch, FetchContext, RawJob, Source, within_lookback
 from lighthouse.sources.http import make_client
 
@@ -41,10 +44,15 @@ ELIGIBILITY_TAGS = frozenset({"arbeitnow_visa"})
 FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried", "gate_passed", "classified",
                "dup_reused", "new_user_rows", "users_with_new")
 
-# Classification facts copied from an original onto its cross-source duplicates.
-CLS_FACTS = ("relocation_support", "visa_sponsorship", "work_auth_requirements", "work_mode", "employment_type",
-             "remote_scope_type", "remote_scope_values", "locations", "titles", "company", "requirements",
-             "yoe_min", "yoe_max", "evidence")
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class LLMOutcome:
+    """How one LLM call ended: ok, stop (run-wide), transient (not the job's fault) or failed (counts)."""
+
+    kind: Literal["ok", "stop", "transient", "failed"]
+    error: str = ""
 
 
 @dataclass
@@ -74,14 +82,27 @@ class RunContext:
         self.tokens_out += usage.tokens_out
         self.cost_usd += usage.cost_usd
 
-    def llm_answered(self) -> None:
+    async def ask_llm(self, call: Awaitable[tuple[T, LLMUsage]]) -> tuple[T | None, LLMOutcome]:
+        """Await one LLM call and keep the run's books: usage totals, the stop reason, and the transient streak
+        (after MAX_CONSECUTIVE_TRANSIENT transient/config errors in a row the run stops calling the LLM).
+        The result is None unless the outcome is "ok"."""
+        try:
+            result, usage = await call
+        except LLMStopError as exc:
+            self.stop_reason = self.stop_reason or str(exc)
+            return None, LLMOutcome("stop", str(exc))
+        except LLMTransientError as exc:
+            self.transient_streak += 1
+            if self.transient_streak >= MAX_CONSECUTIVE_TRANSIENT and self.stop_reason is None:
+                self.stop_reason = f"{self.transient_streak} consecutive transient OpenRouter errors; last: {exc}"
+            return None, LLMOutcome("transient", str(exc))
+        except LLMJobError as exc:
+            self.transient_streak = 0
+            self.add_usage(exc.usage)
+            return None, LLMOutcome("failed", str(exc))
         self.transient_streak = 0
-
-    def llm_transient(self, error: str) -> None:
-        """Count a transient/config error; after MAX_CONSECUTIVE_TRANSIENT in a row, stop classifying."""
-        self.transient_streak += 1
-        if self.transient_streak >= MAX_CONSECUTIVE_TRANSIENT and self.stop_reason is None:
-            self.stop_reason = f"{self.transient_streak} consecutive transient OpenRouter errors; last: {error}"
+        self.add_usage(usage)
+        return result, LLMOutcome("ok")
 
     async def beat(self, force: bool = False) -> None:
         """Call the worker's heartbeat between stages (force) and at most every HEARTBEAT_SECONDS otherwise."""
@@ -97,7 +118,7 @@ class Indexes:
     typed_titles: list[str]
     countries: frozenset[str]
     boards: list[BoardRef]
-    residences: frozenset[str] = frozenset()
+    residences: frozenset[str]
 
 
 @dataclass
@@ -118,6 +139,13 @@ class Candidate:
     _description: str | None = None
     _description_z: bytes | None = None
 
+    @classmethod
+    def from_raw(cls, job_id: int, job: RawJob, users: set[int], chash: str, dkey: str | None,
+                 tags: tuple[str, ...] | None = None) -> "Candidate":
+        """A candidate for a job fetched this run (gate pending, description already in memory)."""
+        return cls(job_id, job.source, job.title, job.company, job.location, job.remote_flag,
+                   job.tags if tags is None else tags, chash, dkey, "pending", users, _description=job.description)
+
     @property
     def description(self) -> str:
         if self._description is None:
@@ -125,9 +153,9 @@ class Candidate:
         return self._description
 
 
-def _owners(source: str, title: str, description: Callable[[], str], index: TitleIndex) -> set[int]:
+def _owners(job: RawJob | Candidate, index: TitleIndex) -> set[int]:
     """Approved users whose titles match. HN comments are matched on their full text (several roles per post)."""
-    text = description() if source == "hn" else title
+    text = job.description if job.source == "hn" else job.title
     return {user_id for user_id, _ in match_title(text, index)}
 
 
@@ -158,24 +186,13 @@ async def expand_variants(db: AsyncSession, ctx: RunContext) -> None:
         .where(User.status == "approved", ~has_llm_chip).order_by(SearchTitle.id)
     )).all()
     for title_id, title in rows:
-        try:
-            variants, usage = await ctx.llm.expand_title(title)
-        except LLMStopError as exc:
-            ctx.stop_reason = str(exc)
+        variants, outcome = await ctx.ask_llm(ctx.llm.expand_title(title))
+        if outcome.kind in ("transient", "failed"):
+            log.warning("variant generation failed for title %d: %s", title_id, outcome.error)
+        if ctx.stop_reason is not None:
             return
-        except LLMTransientError as exc:
-            log.warning("variant generation failed for title %d: %s", title_id, exc)
-            ctx.llm_transient(str(exc))
-            if ctx.stop_reason is not None:
-                return
+        if variants is None:
             continue
-        except LLMJobError as exc:
-            log.warning("variant generation failed for title %d: %s", title_id, exc)
-            ctx.llm_answered()
-            ctx.add_usage(exc.usage)
-            continue
-        ctx.llm_answered()
-        ctx.add_usage(usage)
         known = set((await db.execute(
             select(TitleChip.chip_normalized).where(TitleChip.title_id == title_id))).scalars())
         for variant in variants:
@@ -244,25 +261,28 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
             stats = ctx.sources.setdefault(
                 source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "seconds": 0.0})
             started = time.monotonic()
-            batches = aiter(source.fetch(fctx))
-            try:
-                while True:
-                    try:
-                        batch = await anext(batches)
-                    except StopAsyncIteration:
-                        break
-                    except Exception:  # sources should never raise; a broken one must not abort the run
-                        log.exception("source %s failed", source.name)
-                        stats["errors"] += 1
-                        break
+            async with aclosing(_safe_batches(source, fctx, stats)) as batches:
+                async for batch in batches:
                     # outside the safety net: storage/pipeline errors fail the run
                     await _store_batch(db, ctx, idx, batch, stats, seen, candidates, lookback)
                     await ctx.beat()
-            finally:
-                if hasattr(batches, "aclose"):
-                    await batches.aclose()
             stats["seconds"] = round(stats["seconds"] + time.monotonic() - started, 2)
     return list(candidates.values())
+
+
+async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> AsyncIterator[FetchBatch]:
+    """The source's batches. A source that raises ends its stream (counted as an error) instead of the run;
+    errors raised by the caller while it handles a batch are not caught here."""
+    batches = aiter(source.fetch(fctx))
+    try:
+        async for batch in batches:
+            yield batch
+    except Exception:  # sources should never raise; a broken one must not abort the run
+        log.exception("source %s failed", source.name)
+        stats["errors"] += 1
+    finally:
+        if hasattr(batches, "aclose"):
+            await batches.aclose()
 
 
 async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: FetchBatch, stats: dict,
@@ -275,7 +295,7 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     ctx.funnel["fetched"] += len(batch.jobs)
     ctx.word_counts.update(count_words(j.title for j in batch.jobs))
 
-    jobs: list[RawJob] = []
+    keyed: dict[tuple[str, str], RawJob] = {}
     skipped_urls = 0
     for job in batch.jobs:
         if not _is_http_url(job.url):  # never store links users cannot safely open
@@ -284,16 +304,14 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
         key = (job.source, job.source_job_id)
         if key not in seen:  # the same posting twice in one run is processed once
             seen.add(key)
-            jobs.append(job)
-    keys = [(j.source, j.source_job_id) for j in jobs]
-    known = await lookup_known(db, keys)
-    purged = await purged_keys(db, [k for k in keys if k not in known])
+            keyed[key] = job
+    known = await lookup_known(db, list(keyed))
+    purged = await purged_keys(db, [k for k in keyed if k not in known])
 
     touch: list[int] = []
     unchanged_known: dict[int, RawJob] = {}
-    store: list[RawJob] = []
-    matched: dict[tuple[str, str], set[int]] = {}
-    for job, key in zip(jobs, keys, strict=True):
+    store: list[tuple[RawJob, set[int]]] = []
+    for key, job in keyed.items():
         if key in purged:
             continue
         if key in known:
@@ -309,12 +327,11 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
             continue
         ctx.funnel["new_or_changed"] += 1
         stats["new_or_changed"] += 1
-        users = _owners(job.source, job.title, lambda j=job: j.description, idx.titles)
+        users = _owners(job, idx.titles)
         if users:
             ctx.funnel["title_match"] += 1
             stats["matched"] += 1
-            matched[key] = users
-            store.append(job)
+            store.append((job, users))
         elif key in known:
             # Changed but no approved user wants it now: discard the change, keep the stored snapshot (and its
             # classification, shown in permanent logs) consistent, and keep it open.
@@ -325,15 +342,11 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     if unchanged_known:
         for c in await _refresh_known(db, ctx, idx, unchanged_known):
             candidates[c.job_id] = c
-    ids = await upsert_jobs(db, store, ctx.now) if store else {}
-    for job in store:
-        key = (job.source, job.source_job_id)
-        if key in matched:
-            job_id = ids[key]
-            candidates[job_id] = Candidate(
-                job_id, job.source, job.title, job.company, job.location, job.remote_flag, job.tags,
-                content_hash(job), dedup_key(job.company, job.title, job.location), "pending", matched[key],
-                _description=job.description)
+    ids = await upsert_jobs(db, [job for job, _ in store], ctx.now) if store else {}
+    for job, users in store:
+        job_id = ids[(job.source, job.source_job_id)]
+        candidates[job_id] = Candidate.from_raw(job_id, job, users, content_hash(job),
+                                                dedup_key(job.company, job.title, job.location))
     if batch.complete and batch.board_id is not None and not skipped_urls:
         ctx.complete_boards.append(batch.board_id)
 
@@ -343,15 +356,15 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
     """Known, unchanged jobs: merge newly observed source tags, deliver classified jobs to title-matched users
     who have no row yet (users approved or titles added since; no LLM), and return gate-failed jobs that gained
     an eligibility tag as candidates to re-gate. Pending jobs are retried by `load_pending`."""
-    owners = {job_id: _owners(j.source, j.title, lambda j=j: j.description, idx.titles) for job_id, j in seen.items()}
+    owners = {job_id: _owners(j, idx.titles) for job_id, j in seen.items()}
     wanted = [job_id for job_id, j in seen.items() if owners[job_id] or j.tags]
     regate: list[Candidate] = []
     deliver: dict[int, set[int]] = {}
     for chunk in _chunks(wanted):
         rows = await db.execute(
-            select(Job.id, Job.cls_status, Job.gate_status, Job.duplicate_of, Job.source_tags, Job.dedup_key,
-                   Job.content_hash).where(Job.id.in_(chunk)))
-        for job_id, cls_status, gate_status, duplicate_of, stored_tags, dkey, chash in rows:
+            select(Job.id, Job.cls_status, Job.gate_status, Job.source_tags, Job.dedup_key, Job.content_hash)
+            .where(Job.id.in_(chunk)))
+        for job_id, cls_status, gate_status, stored_tags, dkey, chash in rows:
             job, users = seen[job_id], owners[job_id]
             added = [t for t in job.tags if t not in (stored_tags or ())]
             if added:
@@ -363,9 +376,7 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
             elif gate_status == "failed" and ELIGIBILITY_TAGS.intersection(added):
                 await db.execute(update(Job).where(Job.id == job_id).values(
                     gate_status="pending", gate_paths=[], cls_status="pending"))
-                regate.append(Candidate(job_id, job.source, job.title, job.company, job.location, job.remote_flag,
-                                        (*(stored_tags or ()), *added), chash, dkey, "pending", users,
-                                        _description=job.description))
+                regate.append(Candidate.from_raw(job_id, job, users, chash, dkey, tags=(*(stored_tags or ()), *added)))
     await _deliver_known(db, ctx, idx, deliver)
     await db.commit()
     return regate
@@ -385,7 +396,7 @@ async def load_pending(db: AsyncSession, ctx: RunContext, idx: Indexes, exclude:
             continue
         c = Candidate(job_id, source, title, company, location, flag, tuple(tags or ()), chash, dkey, gate_status,
                       set(), _description_z=desc_z)
-        c.users = _owners(source, title, lambda c=c: c.description, idx.titles)
+        c.users = _owners(c, idx.titles)
         if c.users:
             found.append(c)
     ctx.funnel["retried"] += len(found)
@@ -436,25 +447,24 @@ async def reuse_duplicates(db: AsyncSession, ctx: RunContext, idx: Indexes, cand
     """
     ambiguous = _ambiguous(candidates)
     keys = sorted({c.dedup_key for c in candidates if c.dedup_key})
-    originals: dict[str, list[tuple]] = {}
-    cols = [getattr(Job, name) for name in CLS_FACTS]
+    originals: dict[str, list[Row]] = {}
     for chunk in _chunks(keys):
         rows = await db.execute(
-            select(Job.id, Job.dedup_key, Job.source, *cols)
+            select(Job.id, Job.dedup_key, Job.source, *_FACT_COLS)
             .where(Job.dedup_key.in_(chunk), Job.cls_status == "done", Job.duplicate_of.is_(None))
             .order_by(Job.id)
         )
         for row in rows:
-            originals.setdefault(row[1], []).append(row)
+            originals.setdefault(row.dedup_key, []).append(row)
     reused: set[int] = set()
     for c in candidates:
         if (c.dedup_key, c.source) in ambiguous:
             continue
-        orig = next((o for o in originals.get(c.dedup_key, ()) if o[2] != c.source and o[0] != c.job_id), None)
+        orig = next((o for o in originals.get(c.dedup_key, ()) if o.source != c.source and o.id != c.job_id), None)
         if orig is None:
             continue
-        values = dict(zip(CLS_FACTS, orig[3:], strict=True)) | {
-            "duplicate_of": orig[0], "cls_status": "done", "cls_content_hash": c.content_hash,
+        values = {name: getattr(orig, name) for name in CLS_FACTS} | {
+            "duplicate_of": orig.id, "cls_status": "done", "cls_content_hash": c.content_hash,
             "classified_at": ctx.now, "cls_error": None,
         }
         await db.execute(update(Job).where(Job.id == c.job_id).values(**values))
@@ -497,25 +507,13 @@ async def classify(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: 
 
     async def classify_one(c: Candidate) -> None:
         job = JobForLLM(c.title, c.company, c.location, c.remote_flag, c.description)
-        try:
-            result, usage = await ctx.llm.classify(job)
-        except LLMStopError as exc:
-            ctx.stop_reason = ctx.stop_reason or str(exc)
+        result, outcome = await ctx.ask_llm(ctx.llm.classify(job))
+        if outcome.kind == "stop":
             return
-        except LLMTransientError as exc:  # not the job's fault: stays pending, attempts unchanged
-            ctx.llm_transient(str(exc))
-            async with lock:
-                await _record_transient(db, c, str(exc))
-            return
-        except LLMJobError as exc:
-            ctx.llm_answered()
-            ctx.add_usage(exc.usage)
-            async with lock:
-                await _record_failure(db, c, str(exc))
-            return
-        ctx.llm_answered()
-        ctx.add_usage(usage)
         async with lock:
+            if result is None:  # a transient error is not the job's fault: stays pending, attempts unchanged
+                await _record_error(db, c, outcome.error, counts=outcome.kind == "failed")
+                return
             await _save_classification(db, ctx, idx, c, result)
         ctx.funnel["classified"] += 1
 
@@ -533,19 +531,20 @@ async def classify(db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: 
         raise failures[0]
 
 
-async def _record_failure(db: AsyncSession, c: Candidate, error: str) -> None:
-    attempts = await db.scalar(select(Job.cls_attempts).where(Job.id == c.job_id)) + 1
-    status = "failed" if attempts >= MAX_CLS_ATTEMPTS else "pending"
-    await db.execute(update(Job).where(Job.id == c.job_id).values(
-        cls_attempts=attempts, cls_status=status, cls_error=error[:500]))
+async def _record_error(db: AsyncSession, c: Candidate, error: str, counts: bool) -> None:
+    """Store a classification error. One that `counts` uses up an attempt (the job fails after MAX_CLS_ATTEMPTS);
+    a transient one leaves the attempts alone."""
+    values: dict = {"cls_error": error[:500]}
+    if counts:
+        values |= {"cls_attempts": Job.cls_attempts + 1,
+                   "cls_status": case((Job.cls_attempts + 1 >= MAX_CLS_ATTEMPTS, "failed"), else_="pending")}
+    attempts = await db.scalar(
+        update(Job).where(Job.id == c.job_id).values(**values).returning(Job.cls_attempts))
     await db.commit()
-    log.warning("classification failed for job %d (attempt %d): %s", c.job_id, attempts, error)
-
-
-async def _record_transient(db: AsyncSession, c: Candidate, error: str) -> None:
-    await db.execute(update(Job).where(Job.id == c.job_id).values(cls_error=error[:500]))
-    await db.commit()
-    log.warning("classification of job %d hit a transient error: %s", c.job_id, error)
+    if counts:
+        log.warning("classification failed for job %d (attempt %d): %s", c.job_id, attempts, error)
+    else:
+        log.warning("classification of job %d hit a transient error: %s", c.job_id, error)
 
 
 def _classification_values(cls: Classification) -> dict:
@@ -596,18 +595,17 @@ async def pending_count(db: AsyncSession, candidates: list[Candidate]) -> int:
 # ─── 12. Per-user eligibility → user_jobs ───────────────────────────────
 
 
-def _classified(row: Sequence) -> ClassifiedJob:
-    """`row` = (id, duplicate_of, source_tags, *CLS_FACTS)."""
-    facts = dict(zip(CLS_FACTS, row[3:], strict=True))
+def _classified(row: Row) -> ClassifiedJob:
+    """`row` holds the `_DELIVERY_COLS` of one job."""
     return ClassifiedJob(
-        relocation_support=facts["relocation_support"],
-        visa_sponsorship=facts["visa_sponsorship"],
-        work_auth_requirements=facts["work_auth_requirements"] or [],
-        work_mode=facts["work_mode"],
-        remote_scope_type=facts["remote_scope_type"],
-        remote_scope_values=facts["remote_scope_values"] or [],
-        locations=facts["locations"] or [],
-        source_tags=tuple(row[2] or ()),
+        relocation_support=row.relocation_support,
+        visa_sponsorship=row.visa_sponsorship,
+        work_auth_requirements=row.work_auth_requirements or [],
+        work_mode=row.work_mode,
+        remote_scope_type=row.remote_scope_type,
+        remote_scope_values=row.remote_scope_values or [],
+        locations=row.locations or [],
+        source_tags=tuple(row.source_tags or ()),
     )
 
 
@@ -626,10 +624,10 @@ async def _insert_rows(db: AsyncSession, ctx: RunContext, new: list[dict]) -> No
         await db.execute(insert(UserJob), new)
         ctx.funnel["new_user_rows"] += len(new)
         ctx.users_with_new.update(r["user_id"] for r in new)
-        ctx.funnel["users_with_new"] = len(ctx.users_with_new)
 
 
-_DELIVERY_COLS = (Job.id, Job.duplicate_of, Job.source_tags, *(getattr(Job, name) for name in CLS_FACTS))
+_FACT_COLS = tuple(getattr(Job, name) for name in CLS_FACTS)
+_DELIVERY_COLS = (Job.id, Job.duplicate_of, Job.source_tags, *_FACT_COLS)
 
 
 async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate) -> None:
@@ -638,18 +636,15 @@ async def deliver_job(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candid
 
     Duplicates never get rows: their original is delivered instead. Existing rows are kept (permanent log).
     """
-    row = (await db.execute(select(*_DELIVERY_COLS).where(Job.id == c.job_id))).one()
-    target = row[1] or row[0]
-    existing = set((await db.execute(select(UserJob.user_id).where(UserJob.job_id == target))).scalars())
-    await _insert_rows(db, ctx, _new_rows(ctx, idx, _classified(row), target, c.users - existing))
+    await _deliver_known(db, ctx, idx, {c.job_id: c.users})
 
 
 async def _deliver_known(db: AsyncSession, ctx: RunContext, idx: Indexes, owners: dict[int, set[int]]) -> None:
-    """Batch form of `deliver_job` for already classified jobs: one query for facts and one for existing rows
-    per chunk. Does not commit."""
+    """Batch form of `deliver_job` for classified jobs (job id -> title-matched users): one query for facts and
+    one for existing rows per chunk. Does not commit."""
     for chunk in _chunks(sorted(owners)):
         rows = (await db.execute(select(*_DELIVERY_COLS).where(Job.id.in_(chunk)))).all()
-        targets = {row[1] or row[0] for row in rows}
+        targets = {row.duplicate_of or row.id for row in rows}
         existing: dict[int, set[int]] = {}
         for user_id, job_id in await db.execute(
             select(UserJob.user_id, UserJob.job_id).where(UserJob.job_id.in_(targets))
@@ -657,8 +652,8 @@ async def _deliver_known(db: AsyncSession, ctx: RunContext, idx: Indexes, owners
             existing.setdefault(job_id, set()).add(user_id)
         new: list[dict] = []
         for row in rows:
-            target = row[1] or row[0]
-            missing = owners[row[0]] - existing.setdefault(target, set())
+            target = row.duplicate_of or row.id
+            missing = owners[row.id] - existing.setdefault(target, set())
             if missing:
                 added = _new_rows(ctx, idx, _classified(row), target, missing)
                 existing[target].update(r["user_id"] for r in added)

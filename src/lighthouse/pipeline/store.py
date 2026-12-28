@@ -16,12 +16,12 @@ CHUNK = 500
 
 Key = tuple[str, str]
 
+# Classification facts (copied from an original onto its cross-source duplicates).
+CLS_FACTS = ("relocation_support", "visa_sponsorship", "work_auth_requirements", "work_mode", "employment_type",
+             "remote_scope_type", "remote_scope_values", "locations", "titles", "company", "requirements",
+             "yoe_min", "yoe_max", "evidence")
 # Classification output, wiped when a job's content changes.
-_CLS_COLUMNS = (
-    "relocation_support", "visa_sponsorship", "work_auth_requirements", "work_mode", "employment_type",
-    "remote_scope_type", "remote_scope_values", "locations", "titles", "company", "requirements",
-    "yoe_min", "yoe_max", "evidence", "classified_at", "cls_error", "cls_content_hash",
-)
+_CLS_COLUMNS = (*CLS_FACTS, "classified_at", "cls_error", "cls_content_hash")
 
 
 def content_hash(job: RawJob) -> str:

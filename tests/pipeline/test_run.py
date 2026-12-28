@@ -740,7 +740,7 @@ async def test_gate_commits_in_chunks(monkeypatch):
 
     monkeypatch.setattr(run_stages, "GATE_COMMIT_EVERY", 2)
     idx = run_stages.Indexes(build_index([], {}), {1: UserProfile(1, None, None, frozenset(), ())}, [],
-                             frozenset(), [])
+                             frozenset(), [], frozenset())
     cands = [run_stages.Candidate(i, "greenhouse", "Backend Engineer", None, "Remote", True, (), "h", None,
                                   "pending", {1}, _description="Remote") for i in range(5)]
     db = CountingDB()
