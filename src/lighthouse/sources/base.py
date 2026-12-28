@@ -14,6 +14,9 @@ from lighthouse.sources.http import json_body
 
 log = logging.getLogger(__name__)
 
+# Arbeitnow's visa-sponsorship feed tags its jobs with this; gate and eligibility treat it as sponsorship.
+ARBEITNOW_VISA_TAG = "arbeitnow_visa"
+
 _BLOCK_TAGS = ("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "blockquote", "section", "pre")
 
 

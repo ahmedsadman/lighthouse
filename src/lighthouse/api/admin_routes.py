@@ -5,20 +5,13 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse import clock, scheduling
-from lighthouse.auth.deps import get_db, require_admin
+from lighthouse.auth.deps import get_db, get_or_404, require_admin
 from lighthouse.models import Job, Run, SearchLocation, SearchTitle, Session, TitleChip, User
 
 router = APIRouter(prefix="/api/admin")
 
 ONLINE_WINDOW = timedelta(minutes=7)  # the UI extends the session every 60 s; writes land every ~5 min
 STATS_WINDOW = timedelta(days=30)
-
-
-async def _get_user(db: AsyncSession, user_id: int) -> User:
-    user = await db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    return user
 
 
 @router.get("/users")
@@ -60,7 +53,7 @@ def _guard_self(actor: User, target: User) -> None:
 
 @router.post("/users/{user_id}/approve", status_code=204)
 async def approve(user_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    user = await _get_user(db, user_id)
+    user = await get_or_404(db, User, user_id, "User not found")
     user.status = "approved"
     user.approved_at = clock.utcnow()
     await db.commit()
@@ -68,7 +61,7 @@ async def approve(user_id: int, db: AsyncSession = Depends(get_db), _: User = De
 
 
 async def _deactivate(db: AsyncSession, actor: User, user_id: int, status: str) -> Response:
-    user = await _get_user(db, user_id)
+    user = await get_or_404(db, User, user_id, "User not found")
     _guard_self(actor, user)
     user.status = status
     await db.execute(delete(Session).where(Session.user_id == user.id))
@@ -88,7 +81,7 @@ async def suspend(user_id: int, db: AsyncSession = Depends(get_db), admin: User 
 
 @router.post("/users/{user_id}/make-admin", status_code=204)
 async def make_admin(user_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    user = await _get_user(db, user_id)
+    user = await get_or_404(db, User, user_id, "User not found")
     user.is_admin = True
     await db.commit()
     return Response(status_code=204)
@@ -96,7 +89,7 @@ async def make_admin(user_id: int, db: AsyncSession = Depends(get_db), _: User =
 
 @router.delete("/users/{user_id}", status_code=204)
 async def delete_user(user_id: int, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
-    user = await _get_user(db, user_id)
+    user = await get_or_404(db, User, user_id, "User not found")
     _guard_self(admin, user)
     await db.delete(user)
     await db.commit()
@@ -105,7 +98,7 @@ async def delete_user(user_id: int, db: AsyncSession = Depends(get_db), admin: U
 
 @router.get("/users/{user_id}/variants")
 async def variants(user_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    await _get_user(db, user_id)
+    await get_or_404(db, User, user_id, "User not found")
     stmt = (
         select(SearchTitle.id, SearchTitle.title, TitleChip.chip, TitleChip.origin)
         .outerjoin(TitleChip, TitleChip.title_id == SearchTitle.id)
@@ -122,8 +115,7 @@ async def variants(user_id: int, db: AsyncSession = Depends(get_db), _: User = D
 
 @router.post("/titles/{title_id}/regenerate", status_code=204)
 async def regenerate(title_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    if await db.get(SearchTitle, title_id) is None:
-        raise HTTPException(status_code=404, detail="Title not found")
+    await get_or_404(db, SearchTitle, title_id, "Title not found")
     await db.execute(delete(TitleChip).where(TitleChip.title_id == title_id, TitleChip.origin == "llm"))
     await db.commit()
     return Response(status_code=204)
@@ -161,10 +153,7 @@ async def list_runs(limit: int = 20, db: AsyncSession = Depends(get_db), _: User
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    run = await db.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
-    return _run_out(run)
+    return _run_out(await get_or_404(db, Run, run_id, "Run not found"))
 
 
 @router.post("/runs", status_code=201)

@@ -27,7 +27,8 @@ from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJo
 from lighthouse.pipeline.purge import purge_old
 from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, lookup_known, purged_keys, touch_seen,
                                       upsert_jobs)
-from lighthouse.sources.base import BoardRef, FetchBatch, FetchContext, RawJob, Source, within_lookback
+from lighthouse.sources.base import (ARBEITNOW_VISA_TAG, BoardRef, FetchBatch, FetchContext, RawJob, Source,
+                                     within_lookback)
 from lighthouse.sources.http import make_client
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ GATE_COMMIT_EVERY = 500  # short write transactions while the gate's regex work 
 GATE_YIELD_EVERY = 200  # let heartbeats and the API run during long gate loops
 
 # Source tags that change gate/eligibility outcomes; seeing one added to a known job re-evaluates it.
-ELIGIBILITY_TAGS = frozenset({"arbeitnow_visa"})
+ELIGIBILITY_TAGS = frozenset({ARBEITNOW_VISA_TAG})
 
 FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried", "gate_passed", "classified",
                "dup_reused", "new_user_rows", "users_with_new")

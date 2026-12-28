@@ -3,6 +3,7 @@
 import re
 
 from lighthouse.matching.geo import fold
+from lighthouse.matching.normalize import GENDER_RE
 
 # Unambiguous legal-form suffixes only (co, company, as, se, sa can be part of a name), stripped when
 # trailing; a name made only of suffixes falls back to itself.
@@ -19,15 +20,16 @@ _SPELLING = [
     (re.compile(r"\bback\s*-?\s*end\b"), "backend"),
     (re.compile(r"\bsr\b\.?"), "senior"),
 ]
-_GENDER = re.compile(r"\(?(?<![a-z0-9/])(?:[mwfdxh]/){1,2}[mwfdxh](?![a-z0-9/])\)?")
+# Letters NFKD does not decompose (a smaller set than title matching folds).
+_TRANSLATE = str.maketrans({"ß": "ss", "ø": "o", "ł": "l"})
 
 
 def _title(title: str) -> str:
     """Light normalization: keeps seniority and level digits (distinct openings)."""
-    text = fold(title.translate(str.maketrans({"ß": "ss", "ø": "o", "ł": "l"})))
+    text = fold(title.translate(_TRANSLATE))
     for pattern, repl in _SPELLING:
         text = pattern.sub(repl, text)
-    text = _GENDER.sub(" ", text)
+    text = GENDER_RE.sub(" ", text)
     words = re.sub(r"[^\w-]+", " ", text).split()
     return " ".join(sorted({w.strip("-") for w in words if w.strip("-")}))
 

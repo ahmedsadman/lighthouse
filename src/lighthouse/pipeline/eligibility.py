@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from lighthouse.matching import geo
+from lighthouse.sources.base import ARBEITNOW_VISA_TAG
 
 
 @dataclass(frozen=True)
@@ -34,14 +35,10 @@ class Eligibility:
     remote_label: Literal["worldwide", "your_region", "unspecified"] | None
 
 
-def _up(code: str | None) -> str:
-    return (code or "").strip().upper()
-
-
 def _user_countries(user: UserProfile) -> set[str]:
-    countries = {_up(c) for c in user.citizenships}
+    countries = {geo.norm_country(c) for c in user.citizenships}
     if user.residence_country:
-        countries.add(_up(user.residence_country))
+        countries.add(geo.norm_country(user.residence_country))
     countries.discard("")
     return countries
 
@@ -60,7 +57,7 @@ def authorized(user: UserProfile, requirements: list[dict]) -> bool:
         if not isinstance(value, str) or scope not in ("country", "bloc", "region"):
             continue
         interpretable = True
-        if scope == "country" and _up(value) in countries:
+        if scope == "country" and geo.norm_country(value) in countries:
             return True
         if scope in ("bloc", "region") and geo.fold(value) in regions:
             return True
@@ -91,12 +88,12 @@ def remote_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str | N
         return "unspecified"
     if scope == "timezones":
         return _timezone_label(job, user, at) or None
-    residence = _up(user.residence_country)
+    residence = geo.norm_country(user.residence_country)
     if not residence:
         return "your_region"  # unknown residence: cannot exclude
     values = job.remote_scope_values
     if scope == "countries":
-        wanted = {_up(v) for v in values if isinstance(v, str)}
+        wanted = {geo.norm_country(v) for v in values if isinstance(v, str)}
         return "your_region" if not wanted or residence in wanted else None
     if scope == "regions":
         wanted = {geo.fold(v) for v in values if isinstance(v, str)}
@@ -113,12 +110,12 @@ def _job_locations(job: ClassifiedJob) -> list[dict]:
 
 def _location_matches(job: ClassifiedJob, user: UserProfile) -> bool:
     for loc in _job_locations(job):
-        country = _up(loc.get("country"))
+        country = geo.norm_country(loc.get("country"))
         if not country:
             continue
         job_city = loc.get("city") or None
         for target_country, target_city in user.targets:
-            if _up(target_country) != country:
+            if geo.norm_country(target_country) != country:
                 continue
             if job_city is None or target_city is None or geo.same_city(target_city, job_city):
                 return True
@@ -129,7 +126,7 @@ def _relocation_eligible(job: ClassifiedJob, user: UserProfile) -> bool:
     supported = (
         job.relocation_support is True
         or job.visa_sponsorship == "yes"
-        or "arbeitnow_visa" in job.source_tags
+        or ARBEITNOW_VISA_TAG in job.source_tags
     )
     return (
         supported
@@ -154,7 +151,7 @@ def location_prefilter(location_raw: str | None, looks_remote: bool, user: UserP
     if looks_remote or not location_raw or not location_raw.strip():
         return True
     named = geo.countries_in(location_raw)
-    if not named or named & {_up(country) for country, _ in user.targets}:
+    if not named or named & {geo.norm_country(country) for country, _ in user.targets}:
         return True
     cities = [v for _, city in user.targets if city for v in geo.city_variants(city)]
     pattern = geo.name_pattern(cities)

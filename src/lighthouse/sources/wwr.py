@@ -4,10 +4,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
 from email.utils import parsedate_to_datetime
 
-import httpx
-
 from lighthouse.sources.base import FetchBatch, FetchContext, RawJob, clean_posted_at, html_to_text
-from lighthouse.sources.http import host_limiter
+from lighthouse.sources.http import get_response
 
 log = logging.getLogger(__name__)
 
@@ -67,8 +65,7 @@ class WWRSource:
         return FetchBatch(self.name, list(jobs.values()), status=status, error=error)
 
     async def _feed(self, ctx: FetchContext, url: str) -> tuple[int, list[RawJob] | None]:
-        async with host_limiter(HOST):
-            resp: httpx.Response = await ctx.http.get(url)
+        resp = await get_response(ctx.http, HOST, url)
         if resp.status_code != 200:
             return resp.status_code, None
         root = ET.fromstring(resp.content)

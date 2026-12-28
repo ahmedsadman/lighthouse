@@ -167,6 +167,11 @@ def utc_offset_hours(tz: str | None, at: datetime) -> float | None:
     return offset.total_seconds() / 3600 if offset is not None else None
 
 
+def norm_country(code: str | None) -> str:
+    """A country code as stored: trimmed and uppercase ("" for None)."""
+    return (code or "").strip().upper()
+
+
 def is_country(code: str) -> bool:
     return (code or "").upper() in _countries()
 

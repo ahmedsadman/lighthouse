@@ -40,7 +40,7 @@ MAX_TITLE_LENGTH = 120
 
 
 def _country(value: str) -> str:
-    value = value.strip().upper()
+    value = geo.norm_country(value)
     if not geo.is_country(value):
         raise ValueError("unknown country code")
     return value

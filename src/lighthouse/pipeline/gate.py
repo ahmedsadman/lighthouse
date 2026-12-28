@@ -3,6 +3,7 @@
 import re
 
 from lighthouse.matching.geo import fold
+from lighthouse.sources.base import ARBEITNOW_VISA_TAG
 
 RELOCATION_PHRASES: tuple[str, ...] = (
     "visa sponsorship",
@@ -71,9 +72,6 @@ RELOCATION_STEMS: tuple[str, ...] = (
     "arbeitserlaubnis",
     "visumsponsor",
 )
-
-ARBEITNOW_VISA_TAG = "arbeitnow_visa"
-
 
 _DASHES = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d-]+")
 

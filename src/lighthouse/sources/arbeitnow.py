@@ -1,14 +1,21 @@
 import logging
 from collections.abc import AsyncIterator
 
-from lighthouse.sources.base import FetchBatch, FetchContext, RawJob, epoch_seconds, html_to_text, str_or_none
+from lighthouse.sources.base import (
+    ARBEITNOW_VISA_TAG,
+    FetchBatch,
+    FetchContext,
+    RawJob,
+    epoch_seconds,
+    html_to_text,
+    str_or_none,
+)
 from lighthouse.sources.http import get_json
 
 log = logging.getLogger(__name__)
 
 HOST = "www.arbeitnow.com"
 BASE_URL = "https://www.arbeitnow.com/api/job-board-api"
-VISA_TAG = "arbeitnow_visa"
 MAX_PAGES = 20
 
 
@@ -27,7 +34,7 @@ class ArbeitnowSource:
         jobs: dict[str, RawJob] = {}
         error: str | None = None
         status: int | None = None
-        for url, tags in ((f"{BASE_URL}?visa_sponsorship=true", (VISA_TAG,)), (BASE_URL, ())):
+        for url, tags in ((f"{BASE_URL}?visa_sponsorship=true", (ARBEITNOW_VISA_TAG,)), (BASE_URL, ())):
             err, status = await self._feed(ctx, url, tags, jobs)
             error = error or err
         return FetchBatch(self.name, list(jobs.values()), error=error, status=None if not error else status)

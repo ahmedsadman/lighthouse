@@ -4,6 +4,7 @@ import weakref
 import httpx
 
 TIMEOUT_SECONDS = 20
+USER_AGENT = "Lighthouse/1.0"
 DEFAULT_PER_HOST = 8
 
 _limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]]" = (
@@ -13,7 +14,7 @@ _limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, async
 
 def make_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        timeout=TIMEOUT_SECONDS, headers={"User-Agent": "Lighthouse/1.0"}, follow_redirects=True
+        timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=True
     )
 
 

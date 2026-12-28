@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from lighthouse.matching.geo import REGIONS
 from lighthouse.matching.vocab import SENIORITY
+from lighthouse.sources.http import USER_AGENT
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 TIMEOUT_SECONDS = 120  # classification of long postings can take a while on slow providers
@@ -330,7 +331,7 @@ def _usage(body: dict) -> LLMUsage:
 
 def make_llm_client() -> httpx.AsyncClient:
     """The LLM's own HTTP client (sources use a shorter timeout)."""
-    return httpx.AsyncClient(timeout=TIMEOUT_SECONDS, headers={"User-Agent": "Lighthouse/1.0"})
+    return httpx.AsyncClient(timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT})
 
 
 def _strip_fences(text: str) -> str:

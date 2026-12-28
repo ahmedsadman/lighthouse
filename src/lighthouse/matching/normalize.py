@@ -14,7 +14,7 @@ _SPELLING = [
     (re.compile(r"\bsr\."), "senior"),
 ]
 # m/w/d, m/f/d, f/m/x, w/m/d, h/f ... with or without parentheses
-_GENDER = re.compile(r"\(?(?<![a-z0-9/])(?:[mwfdxh]/){1,2}[mwfdxh](?![a-z0-9/])\)?")
+GENDER_RE = re.compile(r"\(?(?<![a-z0-9/])(?:[mwfdxh]/){1,2}[mwfdxh](?![a-z0-9/])\)?")
 _TOKEN = re.compile(r"(?<![a-z0-9+#])(?:c\+\+|c#|f#)|[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -33,7 +33,7 @@ def normalize(text: str) -> frozenset[str]:
     text = _fold(text)
     for pattern, repl in _SPELLING:
         text = pattern.sub(repl, text)
-    text = _GENDER.sub(" ", text)
+    text = GENDER_RE.sub(" ", text)
     words: set[str] = set()
     for raw in _TOKEN.findall(text):
         token = raw.strip("-")

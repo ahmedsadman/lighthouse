@@ -8,13 +8,18 @@ from lighthouse.models import AtsBoard
 SUPPORTED_ATS = ("greenhouse", "ashby", "lever")
 
 
+def _board_key(ats: str, slug: str) -> tuple[str, str] | None:
+    """Normalized (ats, slug), or None when the ATS is unsupported or the slug empty."""
+    ats, slug = ats.strip().lower(), slug.strip()
+    return (ats, slug) if ats in SUPPORTED_ATS and slug else None
+
+
 def _clean(row: dict) -> tuple[str, str, str] | None:
-    ats = str(row.get("ats") or "").strip().lower()
-    slug = str(row.get("slug") or "").strip()
-    if ats not in SUPPORTED_ATS or not slug:
+    key = _board_key(str(row.get("ats") or ""), str(row.get("slug") or ""))
+    if key is None:
         return None
     host = str(row.get("host") or "global").strip().lower()
-    return ats, slug, host if host in ("global", "eu") else "global"
+    return *key, host if host in ("global", "eu") else "global"
 
 
 async def import_ats(db: AsyncSession, rows: Iterable[dict]) -> int:
@@ -38,9 +43,10 @@ async def import_ats(db: AsyncSession, rows: Iterable[dict]) -> int:
 
 async def add_manual_board(db: AsyncSession, ats: str, slug: str) -> None:
     """Add (or promote an existing dataset row to) a manual board and make sure it is active."""
-    ats, slug = ats.strip().lower(), slug.strip()
-    if ats not in SUPPORTED_ATS or not slug:
+    key = _board_key(ats, slug)
+    if key is None:
         raise ValueError(f"ats must be one of {SUPPORTED_ATS} and slug non-empty")
+    ats, slug = key
     board = (await db.execute(select(AtsBoard).where(AtsBoard.ats == ats, AtsBoard.slug == slug))).scalar_one_or_none()
     if board is None:
         db.add(AtsBoard(ats=ats, slug=slug, origin="manual"))

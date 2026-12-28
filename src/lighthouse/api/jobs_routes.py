@@ -1,14 +1,15 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from lighthouse import clock
 from lighthouse.api.schemas import JobRow, JobsOut
-from lighthouse.auth.deps import get_db, require_active
+from lighthouse.auth.deps import get_db, get_or_404, require_active
 from lighthouse.models import Job, Run, User, UserJob
+from lighthouse.sources.base import ARBEITNOW_VISA_TAG
 
 router = APIRouter(prefix="/api/jobs")
 
@@ -39,7 +40,7 @@ def _location(job: Job) -> str:
 
 def _badge(job: Job, uj: UserJob) -> str:
     if uj.match_kind == "relocation":
-        if job.visa_sponsorship == "yes" or "arbeitnow_visa" in (job.source_tags or []):
+        if job.visa_sponsorship == "yes" or ARBEITNOW_VISA_TAG in (job.source_tags or []):
             return "relocation_visa"
         return "relocation"
     return uj.remote_label or "unspecified"
@@ -122,9 +123,7 @@ async def list_jobs(
 
 
 async def _set_viewed(db: AsyncSession, user: User, job_id: int, viewed: bool) -> Response:
-    uj = await db.get(UserJob, (user.id, job_id))
-    if uj is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    uj = await get_or_404(db, UserJob, (user.id, job_id), "Job not found")
     if viewed and uj.viewed_at is None:
         uj.viewed_at = clock.utcnow()
         await db.commit()
