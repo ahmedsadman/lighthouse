@@ -15,6 +15,7 @@ def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTE
     app.state.session_factory = session_factory
     app.include_router(auth_routes.router)
     app.include_router(settings_routes.router)
+    app.include_router(settings_routes.countries_router)
     app.include_router(jobs_routes.router)
     app.include_router(admin_routes.router)
 

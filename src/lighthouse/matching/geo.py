@@ -84,3 +84,9 @@ def utc_offset_hours(tz: str | None, at: datetime) -> float | None:
 
 def is_country(code: str) -> bool:
     return (code or "").upper() in _countries()
+
+
+def country_list() -> list[dict[str, str]]:
+    """All known countries as [{code, name}], sorted by name."""
+    items = [{"code": code, "name": entry["name"]} for code, entry in _countries().items()]
+    return sorted(items, key=lambda c: fold(c["name"]))

@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
+from lighthouse.matching import geo
 from lighthouse.models import Run, SearchLocation, SearchTitle, TitleChip, UserCitizenship
 
 CREDS = {"email": "u@example.com", "password": "password123"}
@@ -155,3 +156,15 @@ async def test_cannot_delete_other_users_location_404(client, make_user, session
     assert (await client.delete(f"/api/me/locations/{loc.id}")).status_code == 404
     assert (await client.delete(f"/api/me/titles/{title.id}")).status_code == 404
     assert (await session.execute(select(func.count()).select_from(UserCitizenship))).scalar_one() == 0
+
+
+async def test_countries_list_sorted_and_auth(client, make_user):
+    assert (await client.get("/api/countries")).status_code == 401
+    await login(client, make_user)
+    r = await client.get("/api/countries")
+    assert r.status_code == 200
+    body = r.json()
+    assert {"code": "DE", "name": "Germany"} in body
+    assert all(set(c) == {"code", "name"} for c in body)
+    names = [c["name"] for c in body]
+    assert names == sorted(names, key=geo.fold)

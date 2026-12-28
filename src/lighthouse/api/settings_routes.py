@@ -16,13 +16,21 @@ from lighthouse.api.schemas import (
     TitleOut,
 )
 from lighthouse.auth.deps import get_db, require_active
+from lighthouse.matching import geo
 from lighthouse.matching.normalize import builtin_chips, chip_key
 from lighthouse.models import SearchLocation, SearchTitle, TitleChip, User, UserCitizenship
 
 router = APIRouter(prefix="/api/me", dependencies=[Depends(require_active)])
 
+countries_router = APIRouter(prefix="/api/countries", dependencies=[Depends(require_active)])
+
 MAX_LOCATIONS = 20
 MAX_TITLES = 20
+
+
+@countries_router.get("")
+async def list_countries() -> list[dict[str, str]]:
+    return geo.country_list()
 
 
 async def _me(db: AsyncSession, request: Request, user: User) -> MeOut:
