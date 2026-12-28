@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     openrouter_model: str = "deepseek/deepseek-v4.1-flash"  # placeholder until the model is chosen (Task 21)
     poll_interval_hours: int = 48
     session_idle_minutes: int = 30
-    secret_key: str
+    secret_key: str = ""  # reserved; currently unused (sessions are opaque random tokens stored hashed in the DB)
     database_url: str = "sqlite+aiosqlite:///data/lighthouse.db"
     himalayas_api_key: str = ""
     retention_days: int = 90

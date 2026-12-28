@@ -2,13 +2,16 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lighthouse import clock
 from lighthouse.api.schemas import LoginIn, RegisterIn, StatusOut
 from lighthouse.auth import sessions
 from lighthouse.auth.deps import COOKIE_NAME, get_db
 from lighthouse.auth.passwords import hash_password, verify_password
+from lighthouse.auth.ratelimit import limit_auth
 from lighthouse.models import User
 
 router = APIRouter(prefix="/api")
@@ -33,12 +36,13 @@ def _set_session_cookie(response: Response, request: Request, token: str) -> Non
     )
 
 
-@router.post("/auth/register", status_code=201, response_model=StatusOut)
+@router.post("/auth/register", status_code=201, response_model=StatusOut, dependencies=[Depends(limit_auth)])
 async def register(body: RegisterIn, db: AsyncSession = Depends(get_db)):
     exists = (await db.execute(select(User.id).where(User.email == body.email))).first()
     if exists:
         raise HTTPException(status_code=409, detail="Email already registered")
-    db.add(User(email=body.email, password_hash=hash_password(body.password)))
+    # argon2 is deliberately slow: keep it off the event loop
+    db.add(User(email=body.email, password_hash=await run_in_threadpool(hash_password, body.password)))
     try:
         await db.commit()
     except IntegrityError:
@@ -46,12 +50,13 @@ async def register(body: RegisterIn, db: AsyncSession = Depends(get_db)):
     return StatusOut(status="pending")
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", dependencies=[Depends(limit_auth)])
 async def login(body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
-    ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
+    ok = await run_in_threadpool(verify_password, body.password, user.password_hash if user else _DUMMY_HASH)
     if user is None or not ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    user.last_active_at = clock.utcnow()  # committed with the new session ("Online now" right after login)
     token = await sessions.create_session(db, user.id, _idle(request))
     _set_session_cookie(response, request, token)
     return {"status": user.status}

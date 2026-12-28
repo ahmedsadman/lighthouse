@@ -22,6 +22,11 @@ def test_missing_required_env_fails(monkeypatch):
         Settings(_env_file=None)
 
 
+def test_secret_key_is_optional(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    assert Settings(_env_file=None).secret_key == ""  # reserved; nothing signs with it
+
+
 def test_get_settings_cached(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("SECRET_KEY", "s")
@@ -31,7 +36,7 @@ def test_get_settings_cached(monkeypatch):
 
 
 def test_tests_never_read_dotenv(tmp_path, monkeypatch):
-    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=from-dotenv\nSECRET_KEY=x\n")
+    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=from-dotenv\n")
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValidationError):
         Settings()  # the autouse fixture disables the env file, so the key is missing

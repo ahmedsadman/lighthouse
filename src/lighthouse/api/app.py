@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
 from lighthouse.api import admin_routes, auth_routes, jobs_routes, settings_routes
+from lighthouse.auth.ratelimit import AUTH_MAX_REQUESTS, AUTH_WINDOW, RateLimiter
 from lighthouse.config import Settings, get_settings
 from lighthouse.db import make_engine, make_session_factory
 
@@ -15,6 +16,7 @@ def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTE
     app = FastAPI(title="Lighthouse")
     app.state.settings = settings
     app.state.session_factory = session_factory
+    app.state.auth_limiter = RateLimiter(AUTH_MAX_REQUESTS, AUTH_WINDOW)
     app.include_router(auth_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(settings_routes.countries_router)

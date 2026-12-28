@@ -19,8 +19,8 @@ async def test_users_pending_first(client, make_user, session, fixed_now):
     old = await make_user(email="old@x.com", status="approved", created_at=fixed_now.now - timedelta(days=5))
     new = await make_user(email="new@x.com", status="approved", created_at=fixed_now.now - timedelta(days=1))
     pend = await make_user(email="pend@x.com", status="pending", created_at=fixed_now.now - timedelta(days=8))
-    old.last_active_at = fixed_now.now - timedelta(seconds=30)
-    new.last_active_at = fixed_now.now - timedelta(minutes=5)
+    old.last_active_at = fixed_now.now - timedelta(minutes=6)  # within the 7-minute "online" window
+    new.last_active_at = fixed_now.now - timedelta(minutes=8)
     session.add(SearchTitle(user_id=old.id, title="Dev"))
     await session.commit()
     r = await client.get("/api/admin/users")
@@ -215,3 +215,14 @@ async def test_non_admin_403(client, make_user):
 
 async def test_unauthenticated_401(client):
     assert (await client.get("/api/admin/stats")).status_code == 401
+
+
+async def test_login_marks_user_online(client, make_user, session, fixed_now):
+    admin = await login(client, make_user)
+    await session.refresh(admin)
+    assert admin.last_active_at == fixed_now.now
+    rows = {x["email"]: x for x in (await client.get("/api/admin/users")).json()}
+    assert rows["admin@example.com"]["online"] is True
+    fixed_now.advance(minutes=7, seconds=1)
+    rows = {x["email"]: x for x in (await client.get("/api/admin/users")).json()}
+    assert rows["admin@example.com"]["online"] is False

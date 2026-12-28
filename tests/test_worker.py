@@ -240,7 +240,6 @@ async def test_main_gives_llm_its_own_long_timeout_client(tmp_path, monkeypatch)
         seen["model"] = llm._model
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    monkeypatch.setenv("SECRET_KEY", "s")
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'w.db'}")
     monkeypatch.setattr(worker, "run_forever", fake_run_forever)
     monkeypatch.setattr(worker, "configure_logging", lambda: None)

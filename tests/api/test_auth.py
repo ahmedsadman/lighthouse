@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+import pytest
 from sqlalchemy import select
 
 from lighthouse.models import Session, User
@@ -131,3 +134,52 @@ async def test_extend_resets_cookie_lifetime(client, make_user):
     assert "max-age=1800" in cookie
     assert "httponly" in cookie
     assert "samesite=lax" in cookie
+
+
+async def test_password_hashing_runs_in_threadpool(client, make_user, monkeypatch):
+    from lighthouse.api import auth_routes
+
+    called = []
+    real = auth_routes.run_in_threadpool
+
+    async def spy(fn, *args, **kwargs):
+        called.append(fn.__name__)
+        return await real(fn, *args, **kwargs)
+
+    monkeypatch.setattr(auth_routes, "run_in_threadpool", spy)
+    assert (await client.post("/api/auth/register", json=CREDS)).status_code == 201
+    assert (await client.post("/api/auth/login", json=CREDS)).status_code == 200
+    assert called == ["hash_password", "verify_password"]
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/auth/login", {"email": "nobody@example.com", "password": "password123"}),
+    ("/api/auth/register", {"email": "nope", "password": "password123"}),
+])
+async def test_auth_endpoints_rate_limited_per_ip(app, path, body, fixed_now):
+    from httpx import ASGITransport, AsyncClient
+
+    async with AsyncClient(transport=ASGITransport(app=app, client=("203.0.113.7", 1)), base_url="http://t") as c:
+        codes = [(await c.post(path, json=body)).status_code for _ in range(11)]
+        assert codes[:10] == [codes[0]] * 10 and codes[0] in (401, 422)
+        assert codes[10] == 429
+        r = await c.post(path, json=body)
+        assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    # another client IP (as set by the proxy-aware server) has its own budget
+    async with AsyncClient(transport=ASGITransport(app=app, client=("198.51.100.2", 1)), base_url="http://t") as c:
+        assert (await c.post(path, json=body)).status_code != 429
+    fixed_now.advance(minutes=5, seconds=1)
+    async with AsyncClient(transport=ASGITransport(app=app, client=("203.0.113.7", 1)), base_url="http://t") as c:
+        assert (await c.post(path, json=body)).status_code != 429
+
+
+def test_rate_limiter_window(fixed_now):
+    from lighthouse.auth.ratelimit import RateLimiter
+
+    limiter = RateLimiter(2, timedelta(minutes=5))
+    assert limiter.hit("a") is None and limiter.hit("a") is None
+    retry = limiter.hit("a")
+    assert retry is not None and 0 < retry <= 300
+    assert limiter.hit("b") is None
+    fixed_now.advance(minutes=5, seconds=1)
+    assert limiter.hit("a") is None

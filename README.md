@@ -10,10 +10,9 @@ It runs as two processes from one codebase: `web` (FastAPI API, auth, admin, and
 cp .env.example .env
 ```
 
-Edit `.env` and set the two required variables:
+Edit `.env` and set the one required variable:
 
 - `OPENROUTER_API_KEY`: your OpenRouter key.
-- `SECRET_KEY`: a long random string, for example `openssl rand -hex 32`.
 
 Then:
 
@@ -49,7 +48,7 @@ docker compose exec web python -m lighthouse.cli add-board greenhouse some-compa
 | `OPENROUTER_MODEL` | recommended model | Model for classification and title variants |
 | `POLL_INTERVAL_HOURS` | 48 | Time between scheduled runs |
 | `SESSION_IDLE_MINUTES` | 30 | Session expiry after last activity |
-| `SECRET_KEY` | — (required) | Session/cookie signing |
+| `SECRET_KEY` | empty | Reserved; currently unused (sessions are opaque random tokens stored hashed in the database) |
 | `DATABASE_URL` | `sqlite+aiosqlite:///data/lighthouse.db` | Database location (relative to the working directory; `/app/data/lighthouse.db` in Docker) |
 | `HIMALAYAS_API_KEY` | empty | Optional; raises Himalayas rate limits |
 | `RETENTION_DAYS` | 90 | Purge age |
@@ -70,7 +69,7 @@ Lighthouse does not terminate TLS. Put it behind your own reverse proxy (Caddy, 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js with npm.
 
 ```sh
-cp .env.example .env   # set OPENROUTER_API_KEY and SECRET_KEY
+cp .env.example .env   # set OPENROUTER_API_KEY
 uv sync
 DATABASE_URL=sqlite+aiosqlite:///data/lighthouse.db uv run alembic upgrade head
 uv run uvicorn --factory lighthouse.api.app:app_from_env --reload   # API on :8000

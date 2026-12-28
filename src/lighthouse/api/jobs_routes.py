@@ -50,7 +50,7 @@ def _row(job: Job, uj: UserJob, latest_run_id: int | None) -> JobRow:
     return JobRow(
         id=job.id,
         url=job.url,
-        posted_at=job.posted_at,
+        posted_at=job.posted_at or job.first_seen_at,  # same date the table sorts by; approx flags the fallback
         posted_at_approx=job.posted_at_approx,
         title=titles[0] if titles else job.title_raw,
         extra_roles=max(len(titles) - 1, 0),

@@ -155,7 +155,8 @@ async def test_extra_roles(client, make_user, session):
 async def test_row_shape_and_fallbacks(client, make_user, session):
     u = await login(client, make_user)
     a = await add_job(
-        session, u, 1, posted_at=T0, posted_at_approx=True, requirements=["Python"], yoe_min=2, yoe_max=4,
+        session, u, 1, posted_at=None, posted_at_approx=True, first_seen_at=T0, requirements=["Python"],
+        yoe_min=2, yoe_max=4,
         locations=[{"city": "Berlin", "country": "DE"}, {"city": None, "country": "FR"}],
     )  # fmt: skip
     b = await add_job(session, u, 2, locations=[{"city": None, "country": "FR"}])
@@ -172,7 +173,8 @@ async def test_row_shape_and_fallbacks(client, make_user, session):
     assert ra["location"] == "Berlin, DE" and ra["requirements"] == ["Python"]
     assert ra["posted_at"].startswith("2026-12-20T09:00:00") and ra["posted_at_approx"] is True
     assert ra["posted_at"].endswith(("Z", "+00:00")) and ra["source_label"] == "Greenhouse"
-    assert items[b.id]["location"] == "FR" and items[b.id]["posted_at"] is None
+    # no source date: the first-seen date is sent, flagged approximate
+    assert items[b.id]["location"] == "FR" and items[b.id]["posted_at"].startswith("2026-12-20T09:00:00")
     assert items[c.id]["company"] == "Raw Co" and items[c.id]["location"] == "Somewhere"
     assert items[c.id]["requirements"] == [] and items[c.id]["source_label"] == "HN Hiring"
     assert items[d.id]["location"] == ""

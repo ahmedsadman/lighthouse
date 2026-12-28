@@ -10,7 +10,7 @@ from lighthouse.models import Job, Run, SearchLocation, SearchTitle, Session, Ti
 
 router = APIRouter(prefix="/api/admin")
 
-ONLINE_WINDOW = timedelta(minutes=2)
+ONLINE_WINDOW = timedelta(minutes=7)  # the UI extends the session every 60 s; writes land every ~5 min
 STATS_WINDOW = timedelta(days=30)
 
 
