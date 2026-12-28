@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     openrouter_api_key: str
-    openrouter_model: str = "deepseek/deepseek-v4.1-flash"  # placeholder until the model is chosen (Task 21)
+    openrouter_model: str = "openai/gpt-6-luna"  # chosen by scripts/benchmark_models.py, see README
     poll_interval_hours: int = 48
     session_idle_minutes: int = 30
     secret_key: str = ""  # reserved; currently unused (sessions are opaque random tokens stored hashed in the DB)

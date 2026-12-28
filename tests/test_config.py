@@ -12,7 +12,7 @@ def test_defaults(monkeypatch):
     assert (s.poll_interval_hours, s.session_idle_minutes, s.retention_days, s.lookback_days) == (48, 30, 90, 60)
     assert s.database_url == "sqlite+aiosqlite:///data/lighthouse.db"
     assert s.himalayas_api_key == ""
-    assert s.openrouter_model == "deepseek/deepseek-v4.1-flash"
+    assert s.openrouter_model == "openai/gpt-6-luna"
 
 
 def test_missing_required_env_fails(monkeypatch):

@@ -45,7 +45,7 @@ docker compose exec web python -m lighthouse.cli add-board greenhouse some-compa
 | Variable | Default | Purpose |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — (required) | Key for all LLM calls |
-| `OPENROUTER_MODEL` | recommended model | Model for classification and title variants |
+| `OPENROUTER_MODEL` | `openai/gpt-6-luna` | Model for classification and title variants |
 | `POLL_INTERVAL_HOURS` | 48 | Time between scheduled runs |
 | `SESSION_IDLE_MINUTES` | 30 | Session expiry after last activity |
 | `SECRET_KEY` | empty | Reserved; currently unused (sessions are opaque random tokens stored hashed in the database) |
@@ -59,6 +59,31 @@ docker compose exec web python -m lighthouse.cli add-board greenhouse some-compa
 ## OpenRouter spending limit
 
 Set a spending limit on the API key in the OpenRouter dashboard. Lighthouse only calls OpenRouter from the worker, and when the limit is hit it stops classifying and marks the run as partial instead of failing; the remaining postings are picked up by a later run.
+
+## Model benchmark
+
+The default model was chosen by running `scripts/benchmark_models.py` on 43 hand-labelled real postings (`tests/fixtures/benchmark/postings.jsonl`) on 2026-12-28. Accuracy is the share of postings answered exactly right (work authorization is a set match on scope/value/kind; a failed call counts as wrong).
+
+| model | errors | reloc | visa | mode | scope | auth | tok_in | tok_out | cost |
+|---|---|---|---|---|---|---|---|---|---|
+| mistralai/mistral-5-nano | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 95.3% | 71,008 | 60,953 | $0.0129 |
+| **openai/gpt-6-luna** | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 97.7% | 54,884 | 14,481 | $0.0140 |
+| qwen/qwen3.7-flash | 2 | 72.1% | 69.8% | 90.7% | 88.4% | 72.1% | 33,879 | 152,724 | $0.0209* |
+| anthropic/claude-haiku-5.5 | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 97.7% | 132,330 | 22,882 | $0.0247 |
+| openai/gpt-oss-120b | 0 | 95.3% | 86.0% | 95.3% | 90.7% | 72.1% | 48,966 | 71,713 | $0.0251 |
+| deepseek/deepseek-v4.1-flash | 0 | 90.7% | 90.7% | 100.0% | 97.7% | 95.3% | 61,751 | 46,178 | $0.0324 |
+
+\* Lower bound: 2 failed calls report no usage.
+
+Selection rule (spec section 11): the cheapest model with 100% on relocation and visa sponsorship and the best work-authorization accuracy. mistral-5-nano is slightly cheaper but trails on work authorization (95.3% vs 97.7%), so the default is `openai/gpt-6-luna`.
+
+At these token counts the cost is roughly $0.0140 / 43 x 1,000 = about $0.33 per 1,000 classified jobs.
+
+To re-run (this spends real money and asks for confirmation first):
+
+```
+OPENROUTER_API_KEY=... uv run python scripts/benchmark_models.py --models openai/gpt-6-luna mistralai/mistral-5-nano
+```
 
 ## Reverse proxy and HTTPS
 
