@@ -125,7 +125,7 @@ async def test_request_uses_json_schema_and_usage_include(client):
     req = route.calls[0].request
     assert req.headers["authorization"] == "Bearer sk-test"
     assert req.headers["x-title"] == "Lighthouse"
-    assert "http-referer" in req.headers
+    assert "http-referer" not in req.headers
     body = json.loads(req.content)
     assert body["model"] == "some/model"
     assert body["usage"] == {"include": True}
@@ -252,3 +252,15 @@ def test_classification_model_accepts_normalized_shape():
     data = dict(CLASSIFICATION)
     data["remote_scope"] = {"type": "worldwide", "values": []}
     assert Classification.model_validate(data).remote_scope.values == []
+
+
+@respx.mock
+async def test_invalid_auth_requirement_is_dropped_not_fatal(client):
+    data = dict(CLASSIFICATION)
+    data["work_authorization_requirements"] = [
+        {"scope": "country", "value": "narnia", "kind": "citizenship"},
+        {"scope": "bloc", "value": "eu", "kind": "citizenship"},
+    ]
+    respx.post(URL).mock(return_value=_resp(json.dumps(data)))
+    c, _ = await client.classify(JOB)
+    assert [r.value for r in c.work_authorization_requirements] == ["eu"]

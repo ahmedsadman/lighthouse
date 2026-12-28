@@ -1,6 +1,7 @@
 """OpenRouter client: structured job classification and title variants (spec 11)."""
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -14,6 +15,8 @@ from lighthouse.matching.geo import REGIONS
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_DESCRIPTION_CHARS = 24_000
 MAX_VARIANTS = 20
+
+logger = logging.getLogger(__name__)
 
 _ISO2 = re.compile(r"^[A-Z]{2}$")
 
@@ -149,6 +152,24 @@ class Classification(BaseModel):
     yoe_max: int | None = None
     posted_date: date | None = None
 
+    @field_validator("work_authorization_requirements", mode="before")
+    @classmethod
+    def _lenient_auth_reqs(cls, v):
+        return _drop_invalid_auth_reqs(v)
+
+
+def _drop_invalid_auth_reqs(items):
+    """Keep valid requirements only; one bad item must not discard the classification."""
+    if not isinstance(items, list):
+        return items
+    kept = []
+    for item in items:
+        try:
+            kept.append(AuthReq.model_validate(item))
+        except ValidationError as exc:
+            logger.debug("dropping invalid work authorization requirement %r: %s", item, exc)
+    return kept
+
 
 def _nullable(t: str) -> dict:
     return {"type": [t, "null"]}
@@ -271,7 +292,6 @@ class LLMClient:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/lighthouse",
             "X-Title": "Lighthouse",
         }
         try:
