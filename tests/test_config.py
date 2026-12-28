@@ -28,3 +28,17 @@ def test_get_settings_cached(monkeypatch):
     get_settings.cache_clear()
     assert get_settings() is get_settings()
     get_settings.cache_clear()
+
+
+def test_tests_never_read_dotenv(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=from-dotenv\nSECRET_KEY=x\n")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValidationError):
+        Settings()  # the autouse fixture disables the env file, so the key is missing
+
+
+def test_network_is_blocked_in_tests():
+    import socket
+
+    with pytest.raises(OSError, match="network disabled"):
+        socket.getaddrinfo("openrouter.ai", 443)

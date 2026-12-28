@@ -1,13 +1,45 @@
+import socket
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
 
 from lighthouse import clock
+from lighthouse.config import Settings
 from lighthouse.db import Base, make_engine, make_session_factory
 import lighthouse.models  # noqa: F401  (register tables)
 
 START = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", None}
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch):
+    """Tests never read the developer's `.env` (it may hold a real API key) nor inherit its variables."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Fail fast on any real outbound connection (HTTP mocks and in-process ASGI transports are unaffected)."""
+    real_getaddrinfo, real_connect = socket.getaddrinfo, socket.socket.connect
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host not in _LOCAL_HOSTS:
+            raise OSError(f"network disabled in tests: {host}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def connect(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in _LOCAL_HOSTS:
+            raise OSError(f"network disabled in tests: {address}")
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
 
 
 class FixedNow:
