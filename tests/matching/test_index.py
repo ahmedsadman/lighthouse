@@ -54,9 +54,45 @@ TITLES = ["Senior Backend Software Engineer, Payments", "ICU Registered Nurse - 
           "Backend Development Engineer", "Registered Nurse", "Nurse", "Software Engineer II"]
 
 
+def _anchors(idx):
+    return {words: a for a, lst in idx.entries.items() for words, _ in lst}
+
+
 @pytest.mark.parametrize("freq", [{}, {w: 10**6 - f for w, f in FREQ.items()}])
 def test_anchor_choice_never_changes_results(freq):
     base = build_index(CHIPS, FREQ)
     other = build_index(CHIPS, freq)
+    assert _anchors(base) != _anchors(other) or freq == {}
     for t in TITLES:
         assert match_title(t, base) == match_title(t, other)
+
+
+def test_anchor_choice_differs_between_freqs():
+    inverted = {w: 10**6 - f for w, f in FREQ.items()}
+    assert _anchors(build_index(CHIPS, FREQ)) != _anchors(build_index(CHIPS, inverted))
+    assert _anchors(build_index(CHIPS, FREQ)) != _anchors(build_index(CHIPS, {}))
+
+
+def test_generic_never_anchor_even_if_freq_favors_it():
+    idx = build_index([(1, 1, "data engineer")], {"engineer": 1, "data": 999})
+    assert list(idx.entries) == ["data"]
+
+
+def test_alphabetical_tie_break():
+    idx = build_index([(1, 1, "zebra apple")], {"zebra": 5, "apple": 5})
+    assert list(idx.entries) == ["apple"]
+
+
+def test_merged_owners_on_shared_entry():
+    [(words, owners)] = build_index(CHIPS, FREQ).entries["software"]
+    assert words == frozenset({"software", "engineer"})
+    assert owners == frozenset({(1, 1), (2, 4)})
+
+
+def test_hyphen_spelling_variants_match_each_other():
+    idx = build_index([(1, 1, "full-stack developer"), (2, 2, "software engineer")], {})
+    assert match_title("Fullstack Developer", idx) == {(1, 1)}
+    assert match_title("Full Stack Developer", idx) == {(1, 1)}
+    assert match_title("Software-Engineer", idx) == {(2, 2)}
+    idx2 = build_index([(1, 1, "fullstack developer")], {})
+    assert match_title("Full-Stack Developer", idx2) == {(1, 1)}

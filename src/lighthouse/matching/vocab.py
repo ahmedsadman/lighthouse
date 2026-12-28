@@ -34,8 +34,8 @@ BUILTIN_SYNONYMS: list[frozenset[str]] = [
     frozenset({"product manager", "product owner"}),
     frozenset({"ux designer", "ui/ux designer", "product designer"}),
     frozenset({"project manager", "program manager"}),
-    frozenset({"registered nurse", "rn", "staff nurse"}),
+    frozenset({"registered nurse", "rn"}),
     frozenset({"customer support specialist", "customer service representative", "customer support agent"}),
-    frozenset({"accountant", "staff accountant"}),
+    frozenset({"accountant", "accounting specialist"}),
     frozenset({"hr manager", "human resources manager"}),
 ]
