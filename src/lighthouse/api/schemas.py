@@ -1,6 +1,10 @@
+from datetime import datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+
+from lighthouse.matching import geo
 
 MIN_PASSWORD_LENGTH = 8
 
@@ -28,3 +32,70 @@ class LoginIn(BaseModel):
 
 class StatusOut(BaseModel):
     status: str
+
+
+# ---- settings ----
+
+MAX_TITLE_LENGTH = 120
+
+
+def _country(value: str) -> str:
+    value = value.strip().upper()
+    if not geo.is_country(value):
+        raise ValueError("unknown country code")
+    return value
+
+
+def _timezone(value: str) -> str:
+    value = value.strip()
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("unknown timezone") from None
+    return value
+
+
+CountryCode = Annotated[str, AfterValidator(_country)]
+
+
+class MeOut(BaseModel):
+    id: int
+    email: str
+    is_admin: bool
+    status: str
+    residence_country: str | None
+    timezone: str | None
+    min_yoe: int | None
+    citizenships: list[str]
+    next_run_at: datetime | None
+    last_updated_at: datetime | None
+
+
+class ProfileIn(BaseModel):
+    residence_country: CountryCode
+    timezone: Annotated[str, AfterValidator(_timezone)]
+    citizenships: list[CountryCode] = Field(max_length=300)
+
+
+class MinYoeIn(BaseModel):
+    min_yoe: int | None = Field(ge=0, le=40)
+
+
+class LocationIn(BaseModel):
+    country: CountryCode
+    city: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=120)] = None
+
+
+class LocationOut(BaseModel):
+    id: int
+    country: str
+    city: str | None
+
+
+class TitleIn(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_LENGTH)]
+
+
+class TitleOut(BaseModel):
+    id: int
+    title: str
