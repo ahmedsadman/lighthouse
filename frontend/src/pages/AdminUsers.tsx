@@ -1,9 +1,9 @@
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, request } from "../api";
-import { Chip } from "../components/Chip";
 import { Notice } from "../components/Notice";
 import { useMe } from "../me";
-import { formatPosted, relativeAgo } from "../time";
+import { relativeAgo } from "../time";
 
 export interface AdminUser {
   id: number;
@@ -69,6 +69,11 @@ const STATUS: Record<AdminUser["status"], [string, string]> = {
   suspended: ["bad", "Suspended"],
 };
 
+function registered(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -81,14 +86,17 @@ function searching(u: AdminUser): string {
 function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string) => void }) {
   const [items, setItems] = useState<Variant[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const alive = useRef(true);
 
-  async function load() {
+  async function load(initial = true): Promise<boolean> {
     try {
       const data = await request<Variant[]>("GET", `/api/admin/users/${user.id}/variants`);
       if (alive.current) setItems(data);
+      return true;
     } catch {
-      if (alive.current) setFailed(true);
+      if (alive.current && initial) setFailed(true);
+      return false;
     }
   }
   useEffect(() => {
@@ -102,8 +110,11 @@ function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string
   async function regenerate(id: number) {
     try {
       await request("POST", `/api/admin/titles/${id}/regenerate`);
-      await load();
+      if (!alive.current) return;
+      setNote("Will regenerate on the next run");
+      if (!(await load(false)) && alive.current) setNote("Regenerate requested, but the list couldn't be refreshed.");
     } catch (e) {
+      setNote(null);
       onError(e instanceof ApiError && e.message ? e.message : "Couldn't regenerate variants.");
     }
   }
@@ -119,7 +130,9 @@ function VariantsPanel({ user, onError }: { user: AdminUser; onError: (m: string
           <span class="muted">No titles.</span>
         ) : (
           <>
-            <p class="muted" style="margin:0 0 6px">Variants will be regenerated on the next run.</p>
+            <p class="muted" style="margin:0 0 6px">
+              Variants will be regenerated on the next run.{note && <> <b>{note}</b></>}
+            </p>
             {items.map((v) => (
             <div class="variant-row" key={v.title_id}>
               <b>{v.title}</b>
@@ -233,8 +246,8 @@ export function AdminUsers({ state }: { state: UsersState }) {
             {users.map((u) => {
               const [cls, label] = STATUS[u.status] ?? ["", u.status];
               return (
-                <>
-                  <tr key={u.id} class={u.status === "pending" ? "pending" : ""}>
+                <Fragment key={u.id}>
+                  <tr class={u.status === "pending" ? "pending" : ""}>
                     <td class="uemail">
                       <b>{u.email}</b>
                       <span>
@@ -245,7 +258,7 @@ export function AdminUsers({ state }: { state: UsersState }) {
                     <td>
                       <span class={`st ${cls}`}>{label}</span>
                     </td>
-                    <td class="muted">{formatPosted(u.created_at)}</td>
+                    <td class="muted">{registered(u.created_at)}</td>
                     <td class="muted">
                       {u.online ? <span class="st run">Online now</span> : u.last_active_at ? relativeAgo(u.last_active_at) : "—"}
                     </td>
@@ -258,7 +271,7 @@ export function AdminUsers({ state }: { state: UsersState }) {
                     </td>
                   </tr>
                   {open === u.id && <VariantsPanel key={`v${u.id}`} user={u} onError={setActionError} />}
-                </>
+                </Fragment>
               );
             })}
           </tbody>

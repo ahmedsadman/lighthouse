@@ -135,7 +135,7 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
 .settings .stepper-val { min-width: 70px; }
 .settings .account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .settings .savebar { display: flex; justify-content: flex-end; padding-top: 4px; min-height: 22px; }
-.settings .err { color: var(--red); font-size: 12.5px; }
+.err { color: var(--red); font-size: 12.5px; }
 @media (max-width: 720px) {
   .settings .layout { grid-template-columns: 1fr; }
   .settings .side { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
@@ -143,8 +143,8 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
 }
 
 /* admin pages */
-.headrow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
-.headrow h1 { margin: 0; }
+.headrow { display: flex; margin-bottom: 14px; }
+.headrow .btn { margin-left: auto; }
 .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
 .tabs button { border: 0; background: none; font: inherit; padding: 7px 14px; border-radius: var(--radius); color: var(--muted); cursor: pointer; }
 .tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(29, 42, 31, 0.06); }
@@ -168,7 +168,6 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
 .btn.sm { min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 10px; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.danger { color: var(--red); }
-.btn.primary.danger { color: #fff; }
 .chip.llm { background: var(--blue-bg); border-color: transparent; color: var(--blue); }
 .chip.builtin { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 .tcard tr.drawer td { background: #fbfcfa; padding: 14px 18px; }
@@ -188,7 +187,6 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
 .funnel .arr { border: none; background: none; min-width: 0; padding: 8px 0; color: #a3ad9f; display: flex; align-items: center; }
 .tcard table.mini th { padding: 6px 10px; }
 .tcard table.mini td { padding: 6px 10px; font-size: 12.5px; }
-.err { color: var(--red); font-size: 12.5px; }
 .tcard td.errrow { padding-top: 0; }
 .expander { border: 0; background: none; cursor: pointer; color: var(--muted); font: inherit; }
 @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }

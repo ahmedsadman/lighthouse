@@ -161,3 +161,69 @@ test("partial run shows error_summary", async () => {
   expect(await screen.findByText(/OpenRouter key limit reached/)).toHaveClass("err");
   expect(screen.getByText("Partial")).toBeInTheDocument();
 });
+
+test.each([
+  ["pending", "Reject", "reject", "POST", "/api/admin/users/2/reject"],
+  ["approved", "Suspend", "suspend", "POST", "/api/admin/users/2/suspend"],
+  ["rejected", "Delete", "delete", "DELETE", "/api/admin/users/2"],
+])("%s user: %s asks for confirmation (cancel sends nothing, accept sends request)", async (status, label, _a, method, path) => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const fn = setup({ users: () => [user({ id: 2, status })] });
+  const btn = await screen.findByRole("button", { name: label });
+  fireEvent.click(btn);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(fn).not.toHaveBeenCalledWith(path, expect.objectContaining({ method }));
+  confirm.mockReturnValue(true);
+  fireEvent.click(btn);
+  await waitFor(() => expect(fn).toHaveBeenCalledWith(path, expect.objectContaining({ method })));
+});
+
+test("a failed user action shows the error", async () => {
+  setup({
+    users: () => [user({ id: 2, status: "pending" })],
+    routes: (m) => (m === "POST" ? json({ detail: "boom" }, 500) : undefined),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+});
+
+test("variants load failure shows an error", async () => {
+  setup({ users: () => [user({ id: 2 })], routes: (_m, p) => (p === "/api/admin/users/2/variants" ? json({}, 500) : undefined) });
+  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  expect(await screen.findByText("Couldn't load variants.")).toBeInTheDocument();
+});
+
+test("regenerate shows a note and survives a failed reload", async () => {
+  let posted = false;
+  setup({
+    users: () => [user({ id: 2 })],
+    routes: (m, p) => {
+      if (m === "POST" && p === "/api/admin/titles/9/regenerate") {
+        posted = true;
+        return new Response(null, { status: 204 });
+      }
+      if (p === "/api/admin/users/2/variants") return posted ? json({}, 500) : json([{ title_id: 9, title: "Data Engineer", chips: [] }]);
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Regenerate Data Engineer" }));
+  expect(await screen.findByText(/couldn't be refreshed/)).toBeInTheDocument();
+  expect(screen.getByText("Data Engineer", { selector: "b" })).toBeInTheDocument();
+});
+
+test("registered shows a plain date", async () => {
+  setup({ users: () => [user({ created_at: "2026-12-20T10:00:00Z" })] });
+  expect(await screen.findByText("Dec 20, 2026")).toBeInTheDocument();
+});
+
+test("run start failure stays visible after the reload and can be dismissed", async () => {
+  setup({ routes: (m) => (m === "POST" ? json({ detail: "db down" }, 500) : undefined) });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("db down");
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.getByRole("alert")).toHaveTextContent("db down");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

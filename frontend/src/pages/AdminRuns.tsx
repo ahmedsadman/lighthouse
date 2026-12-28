@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, request } from "../api";
 import { Notice } from "../components/Notice";
@@ -96,13 +97,13 @@ function RunDetail({ run }: { run: Run }) {
         {stages.length > 0 && (
           <div class="funnel">
             {stages.map(([k, label], i) => (
-              <>
+              <Fragment key={k}>
                 {i > 0 && <div class="arr">→</div>}
-                <div key={k}>
+                <div>
                   <b>{num(funnel![k])}</b>
                   <span>{label}</span>
                 </div>
-              </>
+              </Fragment>
             ))}
           </div>
         )}
@@ -142,6 +143,7 @@ export function AdminRuns() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [starting, setStarting] = useState(false);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -179,13 +181,13 @@ export function AdminRuns() {
 
   async function runNow() {
     setStarting(true);
-    setError(null);
+    setActionError(null);
     let conflicted = false;
     try {
       await request("POST", "/api/admin/runs");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) conflicted = true;
-      else setError(e instanceof ApiError && e.message ? e.message : "Couldn't start a run.");
+      else setActionError(e instanceof ApiError && e.message ? e.message : "Couldn't start a run.");
     }
     if (conflicted && alive.current) setConflict(true);
     await load(conflicted);
@@ -205,12 +207,19 @@ export function AdminRuns() {
   return (
     <div>
       <div class="headrow">
-        <span />
         <button class="btn primary" disabled={busy || starting} onClick={runNow}>
           {busy ? "Run in progress" : "▶ Run now"}
         </button>
       </div>
       {error && <Notice tone="red">{error}</Notice>}
+      {actionError && (
+        <Notice tone="red">
+          {actionError}
+          <button class="btn sm ghost" style="margin-left:auto" onClick={() => setActionError(null)}>
+            Dismiss
+          </button>
+        </Notice>
+      )}
       <div class="stats">
         <div class="stat">
           <div class="k">Next run</div>
@@ -257,8 +266,8 @@ export function AdminRuns() {
               const open = expanded.has(r.id);
               const nur = r.details?.funnel?.new_user_rows;
               return (
-                <>
-                  <tr key={r.id}>
+                <Fragment key={r.id}>
+                  <tr>
                     <td>
                       {r.started_at ? stamp(r.started_at) : "Queued"} <span class="muted">· {r.trigger}</span>
                     </td>
@@ -285,7 +294,7 @@ export function AdminRuns() {
                     </tr>
                   )}
                   {open && <RunDetail run={r} />}
-                </>
+                </Fragment>
               );
             })}
           </tbody>
