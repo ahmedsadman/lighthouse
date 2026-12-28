@@ -302,13 +302,13 @@ async def build_indexes(db: AsyncSession) -> Indexes:
 
 
 async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sources: Sequence[Source],
-                          lookback: timedelta, himalayas_key: str) -> list[Candidate]:
+                          lookback: timedelta, himalayas_key: str, board_concurrency: int = 1) -> list[Candidate]:
     """Stream all sources; store title-matched new/changed jobs and touch known ones. Returns the candidates."""
     candidates: dict[int, Candidate] = {}
     seen: set[tuple[str, str]] = set()
     async with make_client() as http:
         fctx = FetchContext(http, idx.boards, idx.typed_titles, idx.countries, lookback, ctx.now, himalayas_key,
-                            residence_countries=idx.residences)
+                            residence_countries=idx.residences, board_concurrency=board_concurrency)
         for source in sources:
             stats = ctx.sources.setdefault(
                 source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "seconds": 0.0})

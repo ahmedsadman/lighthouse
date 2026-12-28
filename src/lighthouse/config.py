@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     lookback_days: int = 60
     ats_dataset_url: str = ATS_DATASET_URL  # empty disables the automatic company-board import
     ats_dataset_refresh_days: int = 30
+    fetch_concurrency: int = Field(default=1, ge=1)  # company boards fetched at once; 1 keeps memory lowest
 
 
 @lru_cache

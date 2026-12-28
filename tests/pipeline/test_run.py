@@ -206,6 +206,13 @@ async def test_himalayas_context_uses_approved_titles_and_countries(engine, sess
     assert ctx.residence_countries == frozenset({"EG", "PT"})  # approved users only
     assert [(b.ats, b.slug) for b in ctx.boards] == [("greenhouse", "kestrel")]
     assert ctx.lookback == timedelta(days=60) and ctx.now == fixed_now.now
+    assert ctx.board_concurrency == 1  # FETCH_CONCURRENCY default: one board at a time
+
+
+async def test_fetch_concurrency_setting_reaches_the_fetch_context(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [])
+    await run_once(engine, session, [src], FakeLLM(), cfg=settings(fetch_concurrency=3))
+    assert src.contexts[0].board_concurrency == 3
 
 
 async def test_second_run_unchanged_jobs_not_reclassified(engine, session, fixed_now, users):

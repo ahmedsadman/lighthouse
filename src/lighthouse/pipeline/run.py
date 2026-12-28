@@ -71,7 +71,7 @@ async def _pipeline(db: AsyncSession, ctx: stages.RunContext, sources: Sequence[
     await ctx.beat(force=True)
     idx = await stages.build_indexes(db)
     fresh = await stages.fetch_and_store(db, ctx, idx, sources, timedelta(days=settings.lookback_days),
-                                         settings.himalayas_api_key)
+                                         settings.himalayas_api_key, settings.fetch_concurrency)
     await stages.save_discovered(db, ctx)
     await ctx.beat(force=True)
     retried = await stages.load_pending(db, ctx, idx, {c.job_id for c in fresh})

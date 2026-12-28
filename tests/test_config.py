@@ -15,6 +15,16 @@ def test_defaults(monkeypatch):
     assert s.openrouter_model == "openai/gpt-6-luna"
     assert s.ats_dataset_url == "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
     assert s.ats_dataset_refresh_days == 30
+    assert s.fetch_concurrency == 1
+
+
+def test_fetch_concurrency_must_be_positive(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("FETCH_CONCURRENCY", "4")
+    assert Settings(_env_file=None).fetch_concurrency == 4
+    monkeypatch.setenv("FETCH_CONCURRENCY", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_empty_ats_dataset_url_is_allowed(monkeypatch):

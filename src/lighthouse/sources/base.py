@@ -64,6 +64,7 @@ class FetchContext:
     now: datetime
     himalayas_key: str = ""
     residence_countries: frozenset[str] = frozenset()  # approved users' residences (remote search filters)
+    board_concurrency: int = 1  # ATS boards fetched at once (FETCH_CONCURRENCY)
 
 
 class Source(Protocol):
@@ -194,11 +195,16 @@ async def parse_board(
 async def fetch_boards(
     ctx: FetchContext, ats: str, fetch_one: Callable[[FetchContext, BoardRef], Awaitable[FetchBatch]]
 ) -> AsyncIterator[FetchBatch]:
-    """Fetch this ATS's boards concurrently, yielding each batch as it completes.
+    """Fetch this ATS's boards, yielding each batch as soon as it is ready.
+
+    With `ctx.board_concurrency` 1 (the default) boards are fetched strictly one at a time: the next board is only
+    requested after the consumer has handled the previous batch, so at most one board's response is in memory.
+    Larger values use that many workers feeding a queue of the same size; workers stall while it is full, so
+    memory stays bounded by the pool size, not the number of boards.
 
     A failing board never raises: it yields an incomplete batch carrying the error.
     """
-    boards = [b for b in ctx.boards if b.ats == ats]
+    boards = (b for b in ctx.boards if b.ats == ats)
 
     async def guarded(board: BoardRef) -> FetchBatch:
         try:
@@ -207,10 +213,29 @@ async def fetch_boards(
             log.warning("%s board %s failed: %r", ats, board.slug, exc)
             return FetchBatch(source=ats, board_id=board.id, error=f"{type(exc).__name__}: {exc}")
 
-    tasks = [asyncio.ensure_future(guarded(b)) for b in boards]
+    workers = max(1, ctx.board_concurrency)
+    if workers == 1:
+        for board in boards:
+            yield await guarded(board)
+        return
+
+    queue: asyncio.Queue[FetchBatch | None] = asyncio.Queue(maxsize=workers)
+
+    async def worker() -> None:
+        for board in boards:  # shared generator: each worker takes the next board
+            await queue.put(await guarded(board))
+        await queue.put(None)  # this worker is done
+
+    tasks = [asyncio.create_task(worker()) for _ in range(workers)]
     try:
-        for done in asyncio.as_completed(tasks):
-            yield await done
+        running = workers
+        while running:
+            batch = await queue.get()
+            if batch is None:
+                running -= 1
+            else:
+                yield batch
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
