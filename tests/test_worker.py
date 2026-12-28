@@ -249,3 +249,19 @@ async def test_main_gives_llm_its_own_long_timeout_client(tmp_path, monkeypatch)
     finally:
         get_settings.cache_clear()
     assert seen["timeout"] == httpx.Timeout(120)
+
+
+async def test_scheduled_run_failing_before_start_is_not_recreated_every_tick(engine, settings, fixed_now,
+                                                                             monkeypatch):
+    async def boom(*a, **k):
+        raise RuntimeError("could not start")
+
+    monkeypatch.setattr(worker, "execute_run", boom)
+    assert await _tick(settings, engine) == ("start", None, "scheduled")
+    fixed_now.advance(seconds=30)
+    assert await _tick(settings, engine) == ("wait",)
+    async with make_session_factory(engine)() as db:
+        runs = (await db.execute(select(Run))).scalars().all()
+    assert [(r.trigger, r.status, r.started_at) for r in runs] == [("scheduled", "failed", None)]
+    fixed_now.advance(hours=48)
+    assert await _tick(settings, engine) == ("start", None, "scheduled")

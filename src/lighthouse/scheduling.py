@@ -9,7 +9,9 @@ from lighthouse.models import Run
 
 
 async def last_scheduled_start(db: AsyncSession) -> datetime | None:
-    stmt = select(func.max(Run.started_at)).where(Run.trigger == "scheduled", Run.started_at.is_not(None))
+    """Latest scheduled run's start, or its queue time if it never started (a run that fails before starting
+    still counts for the interval, so it is not recreated on every worker tick)."""
+    stmt = select(func.max(func.coalesce(Run.started_at, Run.queued_at))).where(Run.trigger == "scheduled")
     return (await db.execute(stmt)).scalar_one()
 
 
