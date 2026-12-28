@@ -1,0 +1,30 @@
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+
+from lighthouse.api import auth_routes
+from lighthouse.config import Settings
+
+FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+
+
+def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTEND_DIST) -> FastAPI:
+    app = FastAPI(title="Lighthouse")
+    app.state.settings = settings
+    app.state.session_factory = session_factory
+    app.include_router(auth_routes.router)
+
+    if frontend_dist.is_dir():
+        root = frontend_dist.resolve()
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def spa(path: str):
+            if path.startswith("api/"):
+                raise HTTPException(status_code=404)
+            candidate = (root / path).resolve()
+            if path and candidate.is_file() and candidate.is_relative_to(root):
+                return FileResponse(candidate)
+            return FileResponse(root / "index.html")
+
+    return app

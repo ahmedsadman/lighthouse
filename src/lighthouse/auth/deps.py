@@ -1,0 +1,34 @@
+from collections.abc import AsyncIterator
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from lighthouse.auth import sessions
+from lighthouse.models import User
+
+COOKIE_NAME = "lh_session"
+
+
+async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
+    async with request.app.state.session_factory() as db:
+        yield db
+
+
+async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
+    token = request.cookies.get(COOKIE_NAME)
+    user = await sessions.get_session_user(db, token) if token else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
+
+
+async def require_active(user: User = Depends(current_user)) -> User:
+    if user.status in ("rejected", "suspended"):
+        raise HTTPException(status_code=403, detail="Account is not active")
+    return user
+
+
+async def require_admin(user: User = Depends(require_active)) -> User:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    return user
