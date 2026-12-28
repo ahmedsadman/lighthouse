@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from lighthouse.models import Job
+from lighthouse.models import Job, PurgedJob
 from lighthouse.pipeline.store import content_hash, lookup_known, purged_keys, touch_seen, upsert_jobs
 from lighthouse.sources.base import RawJob
 
@@ -69,8 +69,6 @@ async def test_lookup_batches_over_500(session, fixed_now):
 
 
 async def test_purged_key_detected(session, fixed_now):
-    from lighthouse.models import PurgedJob
-
     session.add(PurgedJob(source="lever", source_job_id="9", purged_at=fixed_now.now))
     await session.commit()
     assert await purged_keys(session, [("lever", "9"), ("lever", "10")]) == {("lever", "9")}
@@ -81,3 +79,14 @@ async def test_empty_inputs(session, fixed_now):
     assert await upsert_jobs(session, [], fixed_now.now) == {}
     assert await lookup_known(session, []) == {}
     await touch_seen(session, [], fixed_now.now)
+
+
+async def test_identical_upsert_preserves_gate_and_cls(session, fixed_now):
+    ids = await upsert_jobs(session, [raw()], fixed_now.now)
+    job = await session.get(Job, ids[("greenhouse", "1")])
+    job.gate_status, job.cls_status, job.work_mode = "passed", "done", "remote"
+    await session.commit()
+    t1 = fixed_now.advance(days=1)
+    assert await upsert_jobs(session, [raw()], t1) == ids
+    await session.refresh(job)
+    assert (job.gate_status, job.cls_status, job.work_mode, job.last_seen_at) == ("passed", "done", "remote", t1)
