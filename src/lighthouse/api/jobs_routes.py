@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from lighthouse import clock
 from lighthouse.api.schemas import JobRow, JobsOut
@@ -95,11 +96,16 @@ async def list_jobs(
             )
         )
 
-    base = select(Job, UserJob).join(UserJob, UserJob.job_id == Job.id).where(*conds)
-    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
+    total = (
+        await db.execute(select(func.count()).select_from(UserJob).join(Job, UserJob.job_id == Job.id).where(*conds))
+    ).scalar_one()
     rows = (
         await db.execute(
-            base.order_by(func.coalesce(Job.posted_at, Job.first_seen_at).desc(), Job.id.desc())
+            select(Job, UserJob)
+            .join(UserJob, UserJob.job_id == Job.id)
+            .where(*conds)
+            .options(defer(Job.description_z))  # the list never shows descriptions
+            .order_by(func.coalesce(Job.posted_at, Job.first_seen_at).desc(), Job.id.desc())
             .limit(limit)
             .offset(offset)
         )

@@ -78,15 +78,20 @@ ARBEITNOW_VISA_TAG = "arbeitnow_visa"
 _DASHES = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d-]+")
 
 
-def _prep(text: str) -> str:
+def prep(text: str) -> str:
     """Fold, unify Unicode dashes, and treat hyphen and space as interchangeable."""
     return " ".join(_DASHES.sub(" ", fold(text)).split())
 
 
+def join_prepped(*parts: str) -> str:
+    """`prep` of the parts joined by newlines, built from already prepared parts."""
+    return " ".join(p for p in parts if p)
+
+
 def _compile(phrases: tuple[str, ...], stems: tuple[str, ...] = ()) -> re.Pattern[str]:
-    whole = "|".join(re.escape(_prep(p)) for p in sorted(phrases, key=len, reverse=True))
+    whole = "|".join(re.escape(prep(p)) for p in sorted(phrases, key=len, reverse=True))
     parts = [rf"(?:{whole})(?!\w)"]
-    parts += [re.escape(_prep(x)) for x in stems]
+    parts += [re.escape(prep(x)) for x in stems]
     return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})")
 
 
@@ -94,8 +99,23 @@ _RELOCATION_RE = _compile(RELOCATION_PHRASES, RELOCATION_STEMS)
 _REMOTE_RE = _compile(REMOTE_PHRASES)
 
 
+def remote_match(prepped: str) -> bool:
+    """`looks_remote` for text already passed through `prep`."""
+    return _REMOTE_RE.search(prepped) is not None
+
+
 def looks_remote(text: str) -> bool:
-    return _REMOTE_RE.search(_prep(text)) is not None
+    return remote_match(prep(text))
+
+
+def gate_prepped(prepped: str, source_remote_flag: bool | None, source_tags: tuple[str, ...]) -> list[str]:
+    """`gate` for the title and description already prepared (`join_prepped(prep(title), prep(description))`)."""
+    paths: list[str] = []
+    if ARBEITNOW_VISA_TAG in source_tags or _RELOCATION_RE.search(prepped):
+        paths.append("relocation")
+    if source_remote_flag or _REMOTE_RE.search(prepped):
+        paths.append("remote")
+    return paths
 
 
 def gate(
@@ -105,10 +125,4 @@ def gate(
     source_tags: tuple[str, ...],
 ) -> list[str]:
     """Return the matched paths, a subset of ["relocation", "remote"]; empty = fail."""
-    text = _prep(f"{title}\n{description}")
-    paths: list[str] = []
-    if ARBEITNOW_VISA_TAG in source_tags or _RELOCATION_RE.search(text):
-        paths.append("relocation")
-    if source_remote_flag or _REMOTE_RE.search(text):
-        paths.append("remote")
-    return paths
+    return gate_prepped(prep(f"{title}\n{description}"), source_remote_flag, source_tags)

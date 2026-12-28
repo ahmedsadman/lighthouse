@@ -36,6 +36,7 @@ def make_engine(url: str) -> AsyncEngine:
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA synchronous=NORMAL")  # durable enough with WAL, and much faster to commit
             cur.execute("PRAGMA busy_timeout=5000")
             cur.close()
 

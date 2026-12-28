@@ -1,19 +1,21 @@
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
+import httpx
+
 from lighthouse.sources.base import (
     BoardRef,
     FetchBatch,
     FetchContext,
     RawJob,
-    board_batch,
     clean_posted_at,
     fetch_boards,
     html_to_text,
+    parse_board,
     slug_company,
     str_or_none,
 )
-from lighthouse.sources.http import get_json
+from lighthouse.sources.http import get_response
 
 HOSTS = {"global": "api.lever.co", "eu": "api.eu.lever.co"}
 
@@ -36,25 +38,24 @@ class LeverSource:
     async def _fetch_board(self, ctx: FetchContext, board: BoardRef) -> FetchBatch:
         host_key = "eu" if board.host == "eu" else "global"
         detected: str | None = None
-        status, body = await self._get(ctx, board, host_key)
-        if status == 404 and host_key == "global":
-            status, body = await self._get(ctx, board, "eu")
-            if body is not None:
+        resp = await self._get(ctx, board, host_key)
+        if resp.status_code == 404 and host_key == "global":
+            resp = await self._get(ctx, board, "eu")
+            if resp.status_code == 200:  # a 200 with invalid JSON still raises (in parse_board)
                 detected = "eu"
-        return board_batch(
+        return await parse_board(
             self.name,
             board,
-            status,
-            body,
+            resp,
             lambda b: b if isinstance(b, list) else None,
             lambda item: self._parse(item, board, ctx),
             detected_host=detected,
         )
 
     @staticmethod
-    async def _get(ctx: FetchContext, board: BoardRef, host_key: str) -> tuple[int, object | None]:
+    async def _get(ctx: FetchContext, board: BoardRef, host_key: str) -> httpx.Response:
         host = HOSTS[host_key]
-        return await get_json(ctx.http, host, f"https://{host}/v0/postings/{board.slug}?mode=json")
+        return await get_response(ctx.http, host, f"https://{host}/v0/postings/{board.slug}?mode=json")
 
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):

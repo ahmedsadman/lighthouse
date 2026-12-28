@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Iterable
+from functools import lru_cache
 
 from lighthouse.matching.vocab import BUILTIN_SYNONYMS, SENIORITY
 
@@ -27,6 +28,7 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+@lru_cache(maxsize=65536)  # titles repeat across sources and runs; the result is immutable
 def normalize(text: str) -> frozenset[str]:
     text = _fold(text)
     for pattern, repl in _SPELLING:

@@ -10,6 +10,8 @@ from typing import Protocol
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from lighthouse.sources.http import json_body
+
 log = logging.getLogger(__name__)
 
 _BLOCK_TAGS = ("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "blockquote", "section", "pre")
@@ -166,6 +168,24 @@ def board_batch(
         source, list(jobs.values()), board_id=board.id, complete=not skipped, status=status,
         detected_host=detected_host,
     )
+
+
+async def parse_board(
+    source: str,
+    board: BoardRef,
+    resp: httpx.Response,
+    extract: Callable[[object], list | None],
+    parse: Callable[[object], RawJob | None],
+    detected_host: str | None = None,
+) -> FetchBatch:
+    """`board_batch` for a board's JSON response, run in a worker thread: decoding and HTML-to-text are
+    CPU-bound and would otherwise stall the event loop. Invalid JSON raises ValueError."""
+
+    def work() -> FetchBatch:
+        status, body = json_body(resp)
+        return board_batch(source, board, status, body, extract, parse, detected_host)
+
+    return await asyncio.to_thread(work)
 
 
 async def fetch_boards(

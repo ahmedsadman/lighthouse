@@ -546,8 +546,8 @@ async def test_gate_failed_job_skipped_and_not_regated(engine, session, fixed_no
     job = await job_by_sid(session, "1")
     assert (job.gate_status, job.gate_paths, job.cls_status, llm.calls) == ("failed", [], "skipped", 0)
     calls = []
-    real_gate = run_stages.gate
-    monkeypatch.setattr(run_stages, "gate", lambda *a: calls.append(a) or real_gate(*a))
+    real_gate = run_stages.gate_prepped
+    monkeypatch.setattr(run_stages, "gate_prepped", lambda *a: calls.append(a) or real_gate(*a))
     report = await run_once(engine, session, [src], llm)
     assert calls == [] and llm.calls == 0 and report.details["funnel"]["unchanged"] == 1
     assert (await job_by_sid(session, "1")).cls_status == "skipped"
@@ -731,9 +731,11 @@ async def test_gate_commits_in_chunks(monkeypatch):
         def __init__(self):
             self.commits = 0
             self.executes = 0
+            self.rows = 0
 
-        async def execute(self, stmt):
+        async def execute(self, stmt, params=None):
             self.executes += 1
+            self.rows += len(params or ())
 
         async def commit(self):
             self.commits += 1
@@ -746,7 +748,8 @@ async def test_gate_commits_in_chunks(monkeypatch):
     db = CountingDB()
     ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
     passed = await run_stages.gate_candidates(db, ctx, idx, cands)
-    assert len(passed) == 5 and db.executes == 5 and db.commits == 3
+    assert len(passed) == 5 and db.commits == 3
+    assert db.executes == 3 and db.rows == 5  # one batched UPDATE per transaction
 
 
 # ─── LLM resilience ─────────────────────────────────────────────────────

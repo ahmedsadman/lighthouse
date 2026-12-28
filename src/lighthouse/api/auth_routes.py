@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
@@ -16,8 +17,11 @@ from lighthouse.models import User
 
 router = APIRouter(prefix="/api")
 
-# Verified against when the email is unknown, so timing does not reveal which emails exist.
-_DUMMY_HASH = hash_password("lighthouse-dummy-password")
+@cache
+def _dummy_hash() -> str:
+    """Verified against when the email is unknown, so timing does not reveal which emails exist. Computed on
+    first use (argon2 is slow), from a worker thread."""
+    return hash_password("lighthouse-dummy-password")
 
 
 def _idle(request: Request) -> timedelta:
@@ -53,7 +57,8 @@ async def register(body: RegisterIn, db: AsyncSession = Depends(get_db)):
 @router.post("/auth/login", dependencies=[Depends(limit_auth)])
 async def login(body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
-    ok = await run_in_threadpool(verify_password, body.password, user.password_hash if user else _DUMMY_HASH)
+    stored = user.password_hash if user else await run_in_threadpool(_dummy_hash)
+    ok = await run_in_threadpool(verify_password, body.password, stored)
     if user is None or not ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     user.last_active_at = clock.utcnow()  # committed with the new session ("Online now" right after login)

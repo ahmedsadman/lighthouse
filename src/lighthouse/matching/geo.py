@@ -65,6 +65,11 @@ def find_country(name: str) -> str | None:
 
 def name_pattern(names: list[str]) -> re.Pattern[str] | None:
     """Whole-word, case/accent-insensitive pattern for already-folded matching."""
+    return _name_pattern(tuple(names))
+
+
+@lru_cache(maxsize=4096)
+def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str] | None:
     folded = sorted({fold(n) for n in names if n and n.strip()}, key=len, reverse=True)
     if not folded:
         return None
@@ -95,14 +100,15 @@ def _country_patterns() -> tuple[re.Pattern[str], dict[str, str], re.Pattern[str
     return name_re, folded, code_re, codes
 
 
-def countries_in(text: str | None) -> set[str]:
+@lru_cache(maxsize=65536)
+def countries_in(text: str | None) -> frozenset[str]:
     """ISO-2 codes of the countries a free-text location names (whole words; ambiguous names ignored)."""
     if not text or not text.strip():
-        return set()
+        return frozenset()
     name_re, folded, code_re, codes = _country_patterns()
     found = {folded[m.group(0)] for m in name_re.finditer(_MASKED_PLACES.sub(" ", fold(text)))}
     found |= {codes[m.group(0)] for m in code_re.finditer(text)}
-    return found
+    return frozenset(found)
 
 
 # Local and English names of cities, folded; each group is one city. Users and the LLM may use either.

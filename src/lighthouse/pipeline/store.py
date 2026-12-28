@@ -3,6 +3,7 @@
 import hashlib
 import zlib
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import datetime
 
 from sqlalchemy import select, update
@@ -72,7 +73,7 @@ async def touch_seen(db: AsyncSession, job_ids: list[int], now: datetime) -> Non
     await db.commit()
 
 
-def _content_values(job: RawJob) -> dict:
+def _content_values(job: RawJob, chash: str) -> dict:
     return {
         "ats_board_id": job.ats_board_id,
         "url": job.url,
@@ -80,7 +81,7 @@ def _content_values(job: RawJob) -> dict:
         "company_raw": job.company,
         "location_raw": job.location,
         "description_z": zlib.compress(job.description.encode()),
-        "content_hash": content_hash(job),
+        "content_hash": chash,
         "source_remote_flag": job.remote_flag,
         "source_tags": list(job.tags),
         "posted_at": job.posted_at,
@@ -89,10 +90,12 @@ def _content_values(job: RawJob) -> dict:
     }
 
 
-async def upsert_jobs(db: AsyncSession, jobs: list[RawJob], now: datetime) -> dict[Key, int]:
+async def upsert_jobs(db: AsyncSession, jobs: list[RawJob], now: datetime,
+                      hashes: Mapping[Key, str] | None = None) -> dict[Key, int]:
     """Insert new jobs; refresh changed ones (clearing classification); touch unchanged ones.
 
     Returns (source, source_job_id) -> job id for every given job. Duplicate keys keep the first occurrence.
+    `hashes` may carry already computed content hashes by key.
     """
     unique: dict[Key, RawJob] = {}
     for j in jobs:
@@ -102,20 +105,21 @@ async def upsert_jobs(db: AsyncSession, jobs: list[RawJob], now: datetime) -> di
     unchanged: list[int] = []
     new_rows: list[tuple[Key, Job]] = []
     for key, job in unique.items():
+        chash = hashes[key] if hashes is not None and key in hashes else content_hash(job)
         if key in known:
             job_id, old_hash = known[key]
             ids[key] = job_id
-            if old_hash == content_hash(job):
+            if old_hash == chash:
                 unchanged.append(job_id)
                 continue
-            values = _content_values(job) | dict.fromkeys(_CLS_COLUMNS) | {
+            values = _content_values(job, chash) | dict.fromkeys(_CLS_COLUMNS) | {
                 "cls_attempts": 0, "gate_status": "pending", "gate_paths": [], "cls_status": "pending",
                 "last_seen_at": now, "closed_at": None,
             }
             await db.execute(update(Job).where(Job.id == job_id).values(**values))
         else:
             row = Job(source=job.source, source_job_id=job.source_job_id, first_seen_at=now, last_seen_at=now,
-                      **_content_values(job))
+                      **_content_values(job, chash))
             new_rows.append((key, row))
     db.add_all(row for _, row in new_rows)
     await db.flush()
