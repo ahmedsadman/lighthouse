@@ -189,3 +189,9 @@ def test_prefilter():
     assert location_prefilter("Amsterdam, Netherlands", False, U)
     assert location_prefilter("Berlin", False, U)
     assert not location_prefilter("Germanyville", False, U)
+
+
+def test_unknown_residence_known_timezone_uses_overlap():
+    u = UserProfile(10, None, "Asia/Dhaka", frozenset(), ())
+    assert remote_label(remote_job("timezones", [[-8, -4]]), u, AT) is None
+    assert remote_label(remote_job("timezones", [[3, 8]]), u, AT) == "your_region"

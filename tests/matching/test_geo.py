@@ -59,3 +59,8 @@ def test_utc_offset():
     assert geo.utc_offset_hours("Not/AZone", AT) is None
     assert geo.utc_offset_hours(None, AT) is None
     assert geo.utc_offset_hours("", AT) is None
+
+
+def test_egypt_middle_east_and_no_oz_alias():
+    assert {"africa", "emea", "middle_east"} <= geo.regions_of("EG")
+    assert "Oz" not in geo.country_names("AU")

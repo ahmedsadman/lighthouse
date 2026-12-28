@@ -116,9 +116,7 @@
   ]
  },
  "AU": {
-  "aliases": [
-   "Oz"
-  ],
+  "aliases": [],
   "name": "Australia",
   "regions": [
    "apac",
@@ -651,7 +649,8 @@
   "name": "Egypt",
   "regions": [
    "africa",
-   "emea"
+   "emea",
+   "middle_east"
   ]
  },
  "EH": {

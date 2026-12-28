@@ -87,6 +87,8 @@ def remote_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str | N
         return "worldwide"
     if scope not in ("countries", "regions", "timezones"):
         return "unspecified"
+    if scope == "timezones":
+        return _timezone_label(job, user, at) or None
     residence = _up(user.residence_country)
     if not residence:
         return "your_region"  # unknown residence: cannot exclude
@@ -97,7 +99,6 @@ def remote_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str | N
     if scope == "regions":
         wanted = {geo.fold(v) for v in values if isinstance(v, str)}
         return "your_region" if not wanted or wanted & geo.regions_of(residence) else None
-    return _timezone_label(job, user, at) or None
 
 
 def _location_matches(job: ClassifiedJob, user: UserProfile) -> bool:
