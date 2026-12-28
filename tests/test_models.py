@@ -105,7 +105,18 @@ def test_migration_matches_models(tmp_path):
     # expression/partial indexes cannot be reflected by alembic on SQLite, so check them directly
     with eng.connect() as conn:
         idx = dict(conn.execute(sa.text("SELECT name, sql FROM sqlite_master WHERE type='index'")).all())
-    for name in ("ix_jobs_age", "ux_search_locations", "ix_jobs_pending"):
+    for name in ("ix_jobs_age", "ux_search_locations", "ix_jobs_pending", "ix_user_jobs_job", "ix_jobs_duplicate_of"):
         assert name in idx
     assert "COALESCE(posted_at, first_seen_at)" in idx["ix_jobs_age"]
     assert "WHERE cls_status = 'pending'" in idx["ix_jobs_pending"]
+
+
+def test_lookup_indexes_declared():
+    from lighthouse.models import Job, UserJob
+
+    assert {"ix_user_jobs_job"} <= {i.name for i in UserJob.__table__.indexes}
+    assert {"ix_jobs_duplicate_of"} <= {i.name for i in Job.__table__.indexes}
+    assert [c.name for c in next(i for i in UserJob.__table__.indexes if i.name == "ix_user_jobs_job").columns] == [
+        "job_id"]
+    assert [c.name for c in next(i for i in Job.__table__.indexes if i.name == "ix_jobs_duplicate_of").columns] == [
+        "duplicate_of"]

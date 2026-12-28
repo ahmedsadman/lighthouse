@@ -130,6 +130,7 @@ class Job(Base):
         Index("ix_jobs_age", func.coalesce(text("posted_at"), text("first_seen_at"))),
         Index("ix_jobs_board", "ats_board_id", "last_seen_at"),
         Index("ix_jobs_dedup", "dedup_key"),
+        Index("ix_jobs_duplicate_of", "duplicate_of"),
         Index("ix_jobs_pending", "cls_status", sqlite_where=text("cls_status = 'pending'")),
     )
 
@@ -215,6 +216,7 @@ class UserJob(Base):
             "remote_label IN ('worldwide', 'your_region', 'unspecified')", name="ck_user_jobs_remote_label"
         ),
         Index("ix_user_jobs_run", "run_id", "user_id"),
+        Index("ix_user_jobs_job", "job_id"),  # delivery checks and purge cascades look rows up by job
         {"sqlite_with_rowid": False},
     )
 
