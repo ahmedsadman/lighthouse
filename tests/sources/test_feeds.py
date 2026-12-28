@@ -58,6 +58,33 @@ async def test_himalayas_key_header_only_when_set_and_request_cap():
         assert "authorization" not in route.calls[0].request.headers
 
 
+def _page(n, ids):
+    return {"limit": 2, "jobs": [dict(load("himalayas.json")["jobs"][0], guid=f"g{i}") for i in ids]}
+
+
+async def test_himalayas_paginates_until_short_page():
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=HIM).mock(
+            side_effect=lambda r: httpx.Response(
+                200, json=_page(0, [1, 2] if r.url.params.get("page") in (None, "1") else [3])
+            )
+        )
+        (batch,) = await run(HimalayasSource(), titles=["a"])
+    assert route.call_count == 2
+    assert {j.source_job_id for j in batch.jobs} == {"g1", "g2", "g3"}
+
+
+async def test_himalayas_cap_is_breadth_first():
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=HIM).mock(
+            side_effect=lambda r: httpx.Response(200, json=_page(0, [1, 2]))
+        )
+        await run(HimalayasSource(), titles=[f"t{i}" for i in range(20)], countries=["DE"])  # 40 queries
+    pages = [r.request.url.params.get("page", "1") for r in route.calls]
+    assert len(pages) == 60
+    assert pages == ["1"] * 40 + ["2"] * 20
+
+
 async def test_arbeitnow_visa_tag_applied_and_merged():
     with respx.mock() as mock:
         mock.get(f"{ARB}?visa_sponsorship=true&page=2").respond(200, json={"data": [], "links": {"next": None}})

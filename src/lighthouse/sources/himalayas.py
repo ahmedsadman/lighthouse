@@ -11,6 +11,8 @@ log = logging.getLogger(__name__)
 HOST = "himalayas.app"
 SEARCH_URL = "https://himalayas.app/jobs/api/search"
 MAX_REQUESTS = 60
+MAX_PAGES = 5
+PAGE_SIZE = 20
 
 
 class HimalayasSource:
@@ -27,45 +29,62 @@ class HimalayasSource:
     async def _fetch(self, ctx: FetchContext) -> FetchBatch:
         countries: list[str | None] = [*sorted(ctx.countries), None]  # None = worldwide query
         queries = [(t, c) for t in ctx.titles for c in countries]
-        if len(queries) > MAX_REQUESTS:
-            log.warning("himalayas: capping %d queries at %d", len(queries), MAX_REQUESTS)
-            queries = queries[:MAX_REQUESTS]
         if not queries:
             return FetchBatch(self.name)
         headers = {"Authorization": f"Bearer {ctx.himalayas_key}"} if ctx.himalayas_key else None
 
-        async def one(title: str, country: str | None) -> tuple[int, object | None]:
-            params = {"q": title, **({"country": country} if country else {})}
+        async def one(title: str, country: str | None, page: int) -> tuple[int, object | None]:
+            params = {"q": title, **({"country": country} if country else {}), **({"page": page} if page > 1 else {})}
             return await get_json(ctx.http, HOST, f"{SEARCH_URL}?{urlencode(params)}", headers)
 
-        results = await asyncio.gather(*(one(t, c) for t, c in queries), return_exceptions=True)
         jobs: dict[str, RawJob] = {}
         errors: list[str] = []
         status: int | None = None
-        for res in results:
-            if isinstance(res, BaseException):
-                errors.append(f"{type(res).__name__}: {res}")
-                continue
-            code, body = res
-            if body is None:
-                status = code
-                errors.append(f"HTTP {code}")
-                continue
-            items = body.get("jobs") if isinstance(body, dict) else None
-            if not isinstance(items, list):
-                errors.append("unexpected response shape")
-                continue
-            for item in items:
-                try:
-                    job = self._parse(item, ctx)
-                except Exception as exc:
-                    log.debug("himalayas: skipping unparseable item: %r", exc)
+        sent = 0
+        active = queries  # breadth-first: page 1 of every query, then page 2 of those with more, ...
+        for page in range(1, MAX_PAGES + 1):
+            if not active:
+                break
+            if sent + len(active) > MAX_REQUESTS:
+                log.warning("himalayas: capping requests at %d (page %d)", MAX_REQUESTS, page)
+                active = active[: MAX_REQUESTS - sent]
+                capped = True
+            else:
+                capped = False
+            sent += len(active)
+            results = await asyncio.gather(*(one(t, c, page) for t, c in active), return_exceptions=True)
+            more = []
+            for query, res in zip(active, results, strict=True):
+                if isinstance(res, BaseException):
+                    errors.append(f"{type(res).__name__}: {res}")
                     continue
-                if job is not None:
-                    jobs.setdefault(job.source_job_id, job)
+                code, body = res
+                if body is None:
+                    status = code
+                    errors.append(f"HTTP {code}")
+                    continue
+                items = body.get("jobs") if isinstance(body, dict) else None
+                if not isinstance(items, list):
+                    errors.append("unexpected response shape")
+                    continue
+                for item in items:
+                    try:
+                        job = self._parse(item, ctx)
+                    except Exception as exc:
+                        log.debug("himalayas: skipping unparseable item: %r", exc)
+                        continue
+                    if job is not None:
+                        jobs.setdefault(job.source_job_id, job)
+                limit = body.get("limit")
+                full = limit if isinstance(limit, int) and limit > 0 else PAGE_SIZE
+                if len(items) >= full:
+                    more.append(query)
+            if capped:
+                break
+            active = more
         error = None
         if errors:
-            error = f"{len(errors)}/{len(results)} queries failed: {errors[0]}"
+            error = f"{len(errors)}/{sent} requests failed: {errors[0]}"
         return FetchBatch(self.name, list(jobs.values()), error=error, status=status)
 
     def _parse(self, item: object, ctx: FetchContext) -> RawJob | None:
