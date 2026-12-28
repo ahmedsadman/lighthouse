@@ -42,6 +42,17 @@ def _no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", connect)
 
 
+@pytest.fixture(autouse=True)
+def _no_http_waits(monkeypatch):
+    """Source HTTP pacing and 429 backoff never really sleep in tests (tests that check waits inject a fake)."""
+    from lighthouse.sources import http
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(http, "default_sleep", no_wait)
+
+
 class FixedNow:
     """Mutable clock. Call `advance(minutes=..., hours=..., days=...)` to move time forward."""
 

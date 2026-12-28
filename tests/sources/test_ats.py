@@ -10,7 +10,7 @@ import respx
 from lighthouse.sources.ashby import AshbySource
 from lighthouse.sources.base import BoardRef, FetchContext, RawJob, html_to_text, within_lookback
 from lighthouse.sources.greenhouse import GreenhouseSource
-from lighthouse.sources.http import host_limiter, make_client
+from lighthouse.sources.http import RateControl, host_limiter, make_client
 from lighthouse.sources.lever import LeverSource
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -353,3 +353,23 @@ async def test_lever_location_joins_all_locations_deduped():
     body[0]["categories"] = {"location": "London", "allLocations": ["London", "Paris", "Berlin"]}
     (batch,) = await run_source("lever", body=body)
     assert batch.jobs[0].location == "London; Paris; Berlin"
+
+
+async def test_board_rate_limit_is_retried_then_reported_as_429():
+    waits: list[float] = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    rate = RateControl(sleep=sleep, jitter=lambda: 0.0)
+    with respx.mock() as mock:
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "4"}), httpx.Response(200, json=clean_greenhouse())])
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(429)
+        async with make_client(rate=rate) as client:
+            boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global")]
+            ctx = FetchContext(client, boards, [], frozenset(), timedelta(days=1), NOW, "")
+            batches = {b.board_id: b async for b in GreenhouseSource().fetch(ctx)}
+    assert batches[1].complete and len(batches[1].jobs) == 3
+    assert (batches[2].complete, batches[2].status, batches[2].error) == (False, 429, "HTTP 429")
+    assert 4.0 in waits and {2.0, 4.0, 8.0} <= set(waits)

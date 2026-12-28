@@ -1,21 +1,170 @@
+"""Outbound HTTP for the sources: one client per run, per-host pacing and limits, and 429/503 retries.
+
+Every GET goes through `get_response`, which
+- waits for its turn on the host (`RateControl`: a minimum interval between request starts to the same host,
+  doubled on each HTTP 429 up to MAX_INTERVAL and decayed slowly back after successful responses),
+- holds one of the host's DEFAULT_PER_HOST concurrent slots while the request runs,
+- on HTTP 429 or 503 waits `Retry-After` (seconds or HTTP date, capped) or an exponential backoff with jitter,
+  and retries up to MAX_RETRIES times before returning the error response.
+
+Pacing state lives on the run's client, so a host slowed down by 429s stays slow for the rest of the run.
+Sleep, clock and jitter are injectable (`make_client(rate=RateControl(...))`) so tests never wait.
+"""
+
 import asyncio
+import logging
+import math
+import random
+import time
 import weakref
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 20
 USER_AGENT = "Lighthouse/1.0"
 DEFAULT_PER_HOST = 8
+
+RETRY_STATUSES = frozenset({429, 503})
+MAX_RETRIES = 3
+BACKOFF_BASE = 2.0  # seconds before the first retry without Retry-After; doubles per retry (2, 4, 8)
+BACKOFF_JITTER = 0.25  # up to +25% random extra, so parallel retries do not line up
+RETRY_AFTER_DEFAULT = 5.0
+RETRY_AFTER_MAX = 30.0
+
+MIN_INTERVAL = 0.25  # seconds between request starts to one host
+HOST_MIN_INTERVALS = {"boards-api.greenhouse.io": 0.5}  # hosts known to rate-limit hard get a slower start
+MAX_INTERVAL = 5.0
+SLOWDOWN = 2.0  # interval factor on each 429
+DECAY = 0.9  # interval factor on each successful response, down to the host's minimum
+
+Sleep = Callable[[float], Awaitable[None]]
+
+default_sleep: Sleep = asyncio.sleep  # used by RateControls created without a sleep (tests replace it)
 
 _limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]]" = (
     weakref.WeakKeyDictionary()
 )
 
 
-def make_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
+def retry_after_seconds(value: str | None) -> float:
+    """Seconds to wait from a Retry-After header (delta-seconds or HTTP date), clamped to [0, RETRY_AFTER_MAX];
+    RETRY_AFTER_DEFAULT when missing, unparseable or NaN."""
+    if not value or not value.strip():
+        return RETRY_AFTER_DEFAULT
+    try:
+        seconds = float(value.strip())
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            return RETRY_AFTER_DEFAULT
+    if math.isnan(seconds):
+        return RETRY_AFTER_DEFAULT
+    return min(max(seconds, 0.0), RETRY_AFTER_MAX)
+
+
+@dataclass
+class _HostPace:
+    interval: float
+    minimum: float
+    last_start: float = -math.inf
+
+
+class RateControl:
+    """Per-host pacing and the 429/503 retry policy for one client (one run)."""
+
+    def __init__(
+        self,
+        *,
+        sleep: Sleep | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        jitter: Callable[[], float] = random.random,
+        min_interval: float = MIN_INTERVAL,
+        host_intervals: dict[str, float] | None = None,
+        max_interval: float = MAX_INTERVAL,
+        retries: int = MAX_RETRIES,
+    ):
+        self.sleep = sleep if sleep is not None else default_sleep
+        self.clock, self.jitter = clock, jitter
+        self.min_interval, self.max_interval, self.retries = min_interval, max_interval, retries
+        self.host_intervals = HOST_MIN_INTERVALS if host_intervals is None else host_intervals
+        self._hosts: dict[str, _HostPace] = {}
+
+    def _pace(self, host: str) -> _HostPace:
+        if host not in self._hosts:
+            minimum = self.host_intervals.get(host, self.min_interval)
+            self._hosts[host] = _HostPace(minimum, minimum)
+        return self._hosts[host]
+
+    def interval(self, host: str) -> float:
+        """Current minimum spacing between request starts to `host`."""
+        return self._pace(host).interval
+
+    async def wait_turn(self, host: str) -> None:
+        """Reserve the host's next start slot (no await between reading and claiming it) and sleep until then."""
+        pace = self._pace(host)
+        now = self.clock()
+        start = max(now, pace.last_start + pace.interval)
+        pace.last_start = start
+        if start > now:
+            await self.sleep(start - now)
+
+    def observe(self, host: str, status: int) -> None:
+        """Slow the host down on 429; let it speed up again slowly on anything that is not a retry status."""
+        pace = self._pace(host)
+        if status == 429:
+            pace.interval = min(self.max_interval, pace.interval * SLOWDOWN)
+        elif status not in RETRY_STATUSES:
+            pace.interval = max(pace.minimum, pace.interval * DECAY)
+
+    def retry_wait(self, resp: httpx.Response, attempt: int) -> float:
+        header = resp.headers.get("Retry-After")
+        if header is not None:
+            return retry_after_seconds(header)
+        backoff = BACKOFF_BASE * 2**attempt * (1 + BACKOFF_JITTER * self.jitter())
+        return min(backoff, RETRY_AFTER_MAX)
+
+    async def get(
+        self, client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
+    ) -> httpx.Response:
+        attempt = 0
+        while True:
+            await self.wait_turn(host)
+            async with host_limiter(host):
+                resp = await client.get(url, headers=headers)
+            self.observe(host, resp.status_code)
+            if resp.status_code not in RETRY_STATUSES or attempt >= self.retries:
+                return resp
+            wait = self.retry_wait(resp, attempt)
+            attempt += 1
+            log.debug("%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)", host, resp.status_code,
+                      attempt, self.retries, wait, self.interval(host))
+            await self.sleep(wait)
+
+
+_rates: "weakref.WeakKeyDictionary[httpx.AsyncClient, RateControl]" = weakref.WeakKeyDictionary()
+
+
+def make_client(rate: RateControl | None = None) -> httpx.AsyncClient:
+    client = httpx.AsyncClient(
         timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=True
     )
+    if rate is not None:
+        _rates[client] = rate
+    return client
+
+
+def rate_control(client: httpx.AsyncClient) -> RateControl:
+    """The client's RateControl (created on first use when `make_client` was not given one)."""
+    if client not in _rates:
+        _rates[client] = RateControl()
+    return _rates[client]
 
 
 def host_limiter(host: str) -> asyncio.Semaphore:
@@ -29,12 +178,12 @@ def host_limiter(host: str) -> asyncio.Semaphore:
 async def get_response(
     client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
 ) -> httpx.Response:
-    """GET under the per-host limit (the body is read before the slot is released).
+    """Paced GET under the per-host limit, retrying 429/503 (the body is read before the slot is released).
 
-    Raises httpx.HTTPError on transport failure.
+    Returns the last response (possibly still 429/503 after the retries). Raises httpx.HTTPError on transport
+    failure.
     """
-    async with host_limiter(host):
-        return await client.get(url, headers=headers)
+    return await rate_control(client).get(client, host, url, headers)
 
 
 def json_body(resp: httpx.Response) -> tuple[int, object | None]:
@@ -47,7 +196,7 @@ def json_body(resp: httpx.Response) -> tuple[int, object | None]:
 async def get_json(
     client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
 ) -> tuple[int, object | None]:
-    """GET under the per-host limit. Returns (status, parsed body); body is None unless 200 with valid JSON.
+    """`get_response`, then (status, parsed body); body is None unless 200 with valid JSON.
 
     Raises httpx.HTTPError on transport failure; invalid JSON raises ValueError.
     """
