@@ -24,8 +24,7 @@ RESULTS_DIR = Path(__file__).resolve().parent / "benchmark_results"
 FIELDS = ("relocation_support", "visa_sponsorship", "work_mode", "remote_scope_type", "work_authorization")
 
 # Spec 11 candidates: OpenRouter prices on 2026-12-28, USD per million tokens (in, out).
-# The model slugs are best guesses; pass the exact OpenRouter id to --models and override
-# its price with --prices if it differs.
+# The six ids are verified against OpenRouter's model list; override a price with --prices if it changes.
 PRICES: dict[str, tuple[float, float]] = {
     "qwen/qwen3.7-flash": (0.03, 0.13),
     "mistralai/mistral-5-nano": (0.04, 0.12),
@@ -77,6 +76,11 @@ class ModelResult:
     cost_usd: float = 0.0
     failures: list[dict] = field(default_factory=list)
 
+    @property
+    def cost_is_lower_bound(self) -> bool:
+        """Failed calls expose no usage, so any error means tokens/cost are undercounted."""
+        return self.errors > 0
+
     def accuracy(self) -> dict[str, float]:
         """Share of all postings answered correctly; a failed call counts as wrong."""
         return {k: (self.correct[k] / self.n if self.n else 0.0) for k in FIELDS}
@@ -91,6 +95,7 @@ class ModelResult:
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "cost_usd": self.cost_usd,
+            "cost_is_lower_bound": self.cost_is_lower_bound,
             "failures": self.failures,
         }
 
@@ -165,16 +170,19 @@ def format_table(results: list[ModelResult]) -> str:
                 *(f"{acc[k] * 100:.1f}%" for k in FIELDS),
                 str(r.tokens_in),
                 str(r.tokens_out),
-                f"${r.cost_usd:.4f}",
+                f"${r.cost_usd:.4f}" + ("*" if r.cost_is_lower_bound else ""),
             )
         )
     widths = [max(len(row[i]) for row in rows) for i in range(len(cols))]
     lines = ["  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip() for row in rows]
     lines.insert(1, "  ".join("-" * w for w in widths))
+    if any(r.cost_is_lower_bound for r in results):
+        lines.append("* lower bound: failed calls report no usage, so tokens and cost exclude them")
     return "\n".join(lines)
 
 
-def write_results(results: list[ModelResult], directory: Path = RESULTS_DIR) -> Path:
+def write_results(results: list[ModelResult], directory: Path | None = None) -> Path:
+    directory = directory or RESULTS_DIR
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = directory / f"benchmark-{stamp}.json"

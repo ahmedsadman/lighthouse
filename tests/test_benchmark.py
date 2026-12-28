@@ -276,3 +276,114 @@ def test_main_aborts_when_not_confirmed(monkeypatch, capsys):
     assert bm.main(["--models", "m/x", "--limit", "2"]) == 1
     assert not called
     assert "Estimated cost" in capsys.readouterr().out
+
+
+# ---- fixture values validate against the real schema ----
+
+def test_fixture_expected_values_validate_against_llm_schema():
+    from lighthouse.pipeline.llm import AuthReq
+
+    for p in _postings():
+        for item in p["expected"]["work_authorization_requirements"]:
+            AuthReq.model_validate(item)  # raises on bad scope/value/kind
+        assert p["label_note"].strip(), p["id"]
+
+
+# ---- lower-bound cost and main() paths ----
+
+async def test_errors_mark_cost_as_lower_bound():
+    postings = _postings()[:3]
+    ok = await bm.run_model("m/ok", postings, FakeClient(postings), concurrency=1)
+    bad = await bm.run_model("m/bad", postings, FakeClient(postings, fail_ids=[postings[0]["id"]]), concurrency=1)
+    assert ok.cost_is_lower_bound is False and bad.cost_is_lower_bound is True
+    assert bad.to_json()["cost_is_lower_bound"] is True and ok.to_json()["cost_is_lower_bound"] is False
+    table = bm.format_table([ok, bad])
+    assert "lower bound" in table
+    assert "lower bound" not in bm.format_table([ok])
+
+
+def _install_fake_llm(monkeypatch, tmp_path, fail_first=False):
+    postings = _postings()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(bm, "RESULTS_DIR", tmp_path / "results")
+    made = []
+
+    class Fake(FakeClient):
+        def __init__(self, api_key, model, http):
+            assert api_key == "sk-test"
+            made.append(model)
+            super().__init__(postings, fail_ids=[postings[0]["id"]] if fail_first else ())
+
+    monkeypatch.setattr(bm, "LLMClient", Fake)
+    return made
+
+
+def test_main_happy_path_writes_results(monkeypatch, tmp_path, capsys):
+    made = _install_fake_llm(monkeypatch, tmp_path)
+    assert bm.main(["--models", "a/one", "b/two", "--limit", "2", "--yes", "--concurrency", "1"]) == 0
+    assert made == ["a/one", "b/two"]
+    out = capsys.readouterr().out
+    assert "Estimated cost" in out and "a/one" in out and "b/two" in out
+    (path,) = (tmp_path / "results").glob("benchmark-*.json")
+    data = json.loads(path.read_text())
+    assert [r["model"] for r in data["results"]] == ["a/one", "b/two"]
+    for r in data["results"]:
+        assert r["n"] == 2 and r["errors"] == 0
+        assert set(r["accuracy"]) == set(bm.FIELDS)
+        assert {"tokens_in", "tokens_out", "cost_usd", "cost_is_lower_bound"} <= r.keys()
+        assert r["cost_usd"] == pytest.approx(0.002)
+
+
+def test_main_confirmed_without_yes_runs(monkeypatch, tmp_path):
+    _install_fake_llm(monkeypatch, tmp_path)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    assert bm.main(["--models", "a/one", "--limit", "1"]) == 0
+    assert len(list((tmp_path / "results").glob("benchmark-*.json"))) == 1
+
+
+def test_main_prices_flag_merges_with_builtin_table(monkeypatch, tmp_path, capsys):
+    _install_fake_llm(monkeypatch, tmp_path)
+    builtin = bm.CANDIDATES[0]
+    assert bm.main(["--models", builtin, "x/custom", "--limit", "2", "--yes", "--prices", "x/custom=1.0,2.0"]) == 0
+    out = capsys.readouterr().out
+    assert "no price known" not in out
+    assert f"x/custom: ~${2 * (2500 * 1.0 + 250 * 2.0) / 1e6:.4f}" in out
+    p_in, p_out = bm.PRICES[builtin]
+    assert f"{builtin}: ~${2 * (2500 * p_in + 250 * p_out) / 1e6:.4f}" in out
+
+
+def test_main_prices_override_replaces_builtin(monkeypatch, tmp_path, capsys):
+    _install_fake_llm(monkeypatch, tmp_path)
+    builtin = bm.CANDIDATES[0]
+    bm.main(["--models", builtin, "--limit", "1", "--yes", "--prices", f"{builtin}=10,20"])
+    assert f"{builtin}: ~${(2500 * 10 + 250 * 20) / 1e6:.4f}" in capsys.readouterr().out
+
+
+def test_main_unpriced_model_is_flagged_and_still_runs_with_yes(monkeypatch, tmp_path, capsys):
+    _install_fake_llm(monkeypatch, tmp_path)
+    assert bm.main(["--models", "x/unknown", "--limit", "1", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "no price known for: x/unknown" in out
+    assert "excluding unpriced models" in out
+
+
+def test_main_unpriced_model_still_asks_without_yes(monkeypatch, tmp_path, capsys):
+    _install_fake_llm(monkeypatch, tmp_path)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda *_: asked.append(1) or "n")
+    assert bm.main(["--models", "x/unknown", "--limit", "1"]) == 1
+    assert asked and "no price known" in capsys.readouterr().out
+
+
+def test_main_bad_prices_entry_exits_2(monkeypatch, capsys):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert bm.main(["--models", "m/x", "--yes", "--prices", "junk"]) == 2
+    assert "bad --prices" in capsys.readouterr().err
+
+
+def test_main_footer_marks_lower_bound_on_errors(monkeypatch, tmp_path, capsys):
+    _install_fake_llm(monkeypatch, tmp_path, fail_first=True)
+    assert bm.main(["--models", "a/one", "--limit", "2", "--yes"]) == 0
+    assert "lower bound" in capsys.readouterr().out
+    (path,) = (tmp_path / "results").glob("benchmark-*.json")
+    assert json.loads(path.read_text())["results"][0]["cost_is_lower_bound"] is True
