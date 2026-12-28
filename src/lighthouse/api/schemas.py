@@ -99,3 +99,30 @@ class TitleIn(BaseModel):
 class TitleOut(BaseModel):
     id: int
     title: str
+
+
+class JobRow(BaseModel):
+    id: int
+    url: str
+    posted_at: datetime | None
+    posted_at_approx: bool
+    title: str
+    extra_roles: int
+    company: str
+    location: str
+    match_kind: str
+    badge: str
+    remote_label: str | None
+    requirements: list[str]
+    yoe_min: int | None
+    yoe_max: int | None
+    source: str
+    source_label: str
+    viewed: bool
+    closed: bool
+    new: bool
+
+
+class JobsOut(BaseModel):
+    items: list[JobRow]
+    total: int
