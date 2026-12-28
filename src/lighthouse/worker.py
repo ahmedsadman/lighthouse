@@ -4,6 +4,7 @@ Run with `python -m lighthouse.worker`."""
 
 import asyncio
 import logging
+import os
 import signal
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from typing import Literal
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lighthouse import clock
@@ -38,7 +39,6 @@ from lighthouse.sources.wwr import WWRSource
 log = logging.getLogger(__name__)
 
 STALE_AFTER = timedelta(minutes=5)
-ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 
 Action = (
     tuple[Literal["recover"], int]
@@ -88,12 +88,25 @@ async def load_state(db: AsyncSession) -> SchedulerState:
     )
 
 
-async def migration_pending(db: AsyncSession) -> bool:
-    """True when the DB's Alembic revision differs from the script head (a missing table counts as pending)."""
-    head = ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_current_head()
+def alembic_head() -> str | None:
+    """Script head revision, or None (logged) when it cannot be determined. Independent of the cwd."""
+    ini = Path(os.environ.get("LIGHTHOUSE_ALEMBIC_INI") or Path(__file__).resolve().parents[2] / "alembic.ini")
+    try:
+        cfg = Config(str(ini))
+        cfg.set_main_option("script_location", str(ini.parent / "migrations"))
+        return ScriptDirectory.from_config(cfg).get_current_head()
+    except Exception:
+        log.exception("cannot determine Alembic head from %s; refusing to start runs", ini)
+        return None
+
+
+async def migration_pending(db: AsyncSession, head: str | None) -> bool:
+    """True when the DB's Alembic revision differs from `head` (unknown head or missing table: pending)."""
+    if head is None:
+        return True
     try:
         current = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none()
-    except OperationalError:
+    except DBAPIError:
         return True
     return current != head
 
@@ -117,6 +130,20 @@ async def _create_scheduled_run(session_factory: async_sessionmaker[AsyncSession
         return run.id
 
 
+async def _fail_if_queued(session_factory: async_sessionmaker[AsyncSession], run_id: int, exc: Exception) -> None:
+    """A run that failed before being marked running would otherwise be retried forever."""
+    try:
+        async with session_factory() as db:
+            await db.execute(
+                update(Run)
+                .where(Run.id == run_id, Run.status == "queued")
+                .values(status="failed", finished_at=clock.utcnow(), error_summary=f"{type(exc).__name__}: {exc}"[:1000])
+            )
+            await db.commit()
+    except Exception:
+        log.exception("could not mark run %d failed", run_id)
+
+
 def _heartbeat_for(session_factory: async_sessionmaker[AsyncSession], run_id: int):
     async def beat() -> None:
         async with session_factory() as db:
@@ -133,11 +160,12 @@ async def tick(
     llm_factory: Callable[[], LLMClient],
     *,
     check_migrations: bool = True,
+    migration_head: str | None = None,
     stale_after: timedelta = STALE_AFTER,
 ) -> Action:
     """One scheduler iteration: load state, decide, act. Returns the action taken."""
     async with session_factory() as db:
-        if check_migrations and await migration_pending(db):
+        if check_migrations and await migration_pending(db, migration_head):
             log.error("Database migration pending; not starting runs")
             return ("wait",)
         state = await load_state(db)
@@ -152,8 +180,9 @@ async def tick(
                 session_factory, run_id, sources_factory(), llm_factory(), settings,
                 _heartbeat_for(session_factory, run_id),
             )
-        except Exception:
+        except Exception as exc:
             log.exception("run %d raised; worker continues", run_id)
+            await _fail_if_queued(session_factory, run_id, exc)
     return action
 
 
@@ -167,9 +196,10 @@ async def run_forever(
     stop: asyncio.Event | None = None,
 ) -> None:
     stop = stop or asyncio.Event()
+    head = alembic_head()
     while not stop.is_set():
         try:
-            await tick(settings, session_factory, sources_factory, llm_factory)
+            await tick(settings, session_factory, sources_factory, llm_factory, migration_head=head)
         except Exception:
             log.exception("scheduler tick failed")
         try:

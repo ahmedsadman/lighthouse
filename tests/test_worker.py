@@ -1,3 +1,8 @@
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -144,3 +149,78 @@ async def test_tick_waits_on_pending_migration(engine, settings, fixed_now, call
     assert action == ("wait",)
     assert calls == []
     assert "Database migration pending" in caplog.text
+
+
+async def test_tick_marks_queued_run_failed_when_execute_raises_early(engine, settings, fixed_now, monkeypatch):
+    async def boom(*a, **k):
+        raise RuntimeError("early")
+
+    monkeypatch.setattr(worker, "execute_run", boom)
+    await _tick(settings, engine)
+    async with make_session_factory(engine)() as db:
+        run = (await db.execute(select(Run))).scalar_one()
+    assert run.status == "failed" and "early" in run.error_summary
+
+
+async def test_stale_then_scheduled_on_next_tick(engine, settings, fixed_now, calls):
+    old = fixed_now.now - timedelta(days=5)
+    async with make_session_factory(engine)() as db:
+        db.add(Run(trigger="scheduled", status="running", started_at=old, heartbeat_at=old))
+        await db.commit()
+    assert (await _tick(settings, engine))[0] == "recover"
+    assert calls == []
+    assert await _tick(settings, engine) == ("start", None, "scheduled")
+    assert len(calls) == 1
+
+
+def test_missing_heartbeat_recovers():
+    assert decide(state(running=3), NOW, INTERVAL) == ("recover", 3)
+
+
+def test_stale_boundary_is_inclusive_of_fresh():
+    limit = timedelta(minutes=5)
+    assert decide(state(running=3, hb=NOW - limit), NOW, INTERVAL, limit) == ("wait",)
+    assert decide(state(running=3, hb=NOW - limit - timedelta(seconds=1)), NOW, INTERVAL, limit) == ("recover", 3)
+
+
+async def test_run_forever_stops_and_survives_tick_error(engine, settings, monkeypatch):
+    n = 0
+    stop = asyncio.Event()
+
+    async def flaky(*a, **k):
+        nonlocal n
+        n += 1
+        if n == 2:
+            stop.set()
+        raise RuntimeError("tick")
+
+    monkeypatch.setattr(worker, "tick", flaky)
+    await asyncio.wait_for(
+        worker.run_forever(
+            settings, make_session_factory(engine), poll_seconds=0,
+            sources_factory=lambda: [], llm_factory=lambda: None, stop=stop,
+        ),
+        5,
+    )
+    assert n == 2
+
+
+async def test_migration_pending_against_real_alembic(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parent.parent
+    url = f"sqlite+aiosqlite:///{tmp_path / 'mig.db'}"
+    other = make_session_factory(worker.make_engine(url))
+    head = worker.alembic_head()
+    async with other() as db:
+        assert await worker.migration_pending(db, head) is True  # no revision
+    env = {"DATABASE_URL": url, "PATH": os.environ["PATH"]}
+    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=root, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    head = worker.alembic_head()
+    assert head is not None
+    async with other() as db:
+        assert await worker.migration_pending(db, head) is False
+        assert await worker.migration_pending(db, None) is True
