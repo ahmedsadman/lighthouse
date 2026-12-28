@@ -311,7 +311,7 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
     """Candidates passing the pre-filter for some title-matched user and the keyword gate (stored on the job)."""
     passed: list[Candidate] = []
     for c in candidates:
-        remote = bool(c.remote_flag) or looks_remote(f"{c.title}\n{c.location or ''}")
+        remote = bool(c.remote_flag) or looks_remote(f"{c.title}\n{c.location or ''}\n{c.description}")
         if not any(location_prefilter(c.location, remote, idx.profiles[u]) for u in c.users):
             continue  # stays pending: a later run may have a user it fits
         if c.gate_status == "pending":

@@ -469,3 +469,13 @@ async def test_changed_job_nobody_wants_keeps_snapshot(engine, session, fixed_no
     job = await job_by_sid(session, "1")
     assert report.details["funnel"]["title_match"] == 0
     assert job.cls_status == "done" and job.content_hash == job.cls_content_hash and job.last_seen_at == now
+
+
+async def test_remote_stated_only_in_description_passes_prefilter(engine, session, fixed_now, users):
+    job = raw("p1", "Backend Engineer", "Paris, France", "This role is fully remote.")
+    remote = Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Backend Engineer"],
+                            work_mode="remote", employment_type="full_time", remote_scope=RemoteScope(type="worldwide"))
+    llm = FakeLLM(script=[remote])
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [job])])], llm)
+    assert llm.classified_titles == {"Backend Engineer"} and report.details["funnel"]["gate_passed"] == 1
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer"}
