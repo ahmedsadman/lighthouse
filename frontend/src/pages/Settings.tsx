@@ -92,6 +92,8 @@ export function Settings() {
   const [titleInput, setTitleInput] = useState("");
   const [saving, setSaving] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(0); // changes made but not yet sent (debounce window)
+  const addBusy = useRef(false);
 
   const profile = useRef({ citizenships, residence, timezone });
   const profileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -102,6 +104,10 @@ export function Settings() {
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const alive = useRef(true);
+  const yoeValue = useRef<number | null>(me.min_yoe);
+  const profileDirty = useRef(false);
+  const yoeDirty = useRef(false);
+  const flushRef = useRef<() => void>(() => {});
 
   const zones = useMemo(() => {
     const z = allZones();
@@ -131,26 +137,56 @@ export function Settings() {
     request<Location[]>("GET", "/api/me/locations").then(setLocations, () => setLoadError("Couldn't load your locations."));
     request<Title[]>("GET", "/api/me/titles").then(setTitles, () => setLoadError("Couldn't load your titles."));
     return () => {
-      alive.current = false;
-      clearTimeout(profileTimer.current);
-      clearTimeout(yoeTimer.current);
+      alive.current = false; // only gates state updates; the flush below must still send
+      flushRef.current(); // send any change still inside its debounce window
     };
   }, []);
 
+  function runProfile() {
+    clearTimeout(profileTimer.current);
+    if (profileDirty.current) {
+      profileDirty.current = false;
+      if (alive.current) setWaiting((n) => n - 1);
+    }
+    const p = profile.current;
+    if (!p.residence) return; // the API needs a residence country; saved as soon as one is chosen
+    profileChain.current = profileChain.current.then(async () => {
+      const ok = await track(async () => {
+        await request("PUT", "/api/me/profile", { residence_country: p.residence, timezone: p.timezone, citizenships: p.citizenships });
+      }, "Couldn't save your profile");
+      if (ok && alive.current) await refreshRef.current();
+    });
+  }
+
+  function runYoe() {
+    clearTimeout(yoeTimer.current);
+    if (!yoeDirty.current) return;
+    yoeDirty.current = false;
+    if (alive.current) setWaiting((n) => n - 1);
+    const v = yoeValue.current;
+    yoeChain.current = yoeChain.current.then(async () => {
+      const ok = await track(async () => {
+        await request("PUT", "/api/me/min-yoe", { min_yoe: v });
+        yoeCommitted.current = v;
+      }, "Couldn't save the minimum experience");
+      if (!ok && alive.current) setMinYoe(yoeCommitted.current);
+      if (ok && alive.current) await refreshRef.current();
+    });
+  }
+
+  flushRef.current = () => {
+    if (profileDirty.current) runProfile();
+    runYoe();
+  };
+
   function queueProfile(immediate = false) {
     clearTimeout(profileTimer.current);
-    const run = () => {
-      const p = profile.current;
-      if (!p.residence) return; // the API needs a residence country; saved as soon as one is chosen
-      profileChain.current = profileChain.current.then(async () => {
-        const ok = await track(async () => {
-          await request("PUT", "/api/me/profile", { residence_country: p.residence, timezone: p.timezone, citizenships: p.citizenships });
-        }, "Couldn't save your profile");
-        if (ok && alive.current) await refreshRef.current();
-      });
-    };
-    if (immediate) run();
-    else profileTimer.current = setTimeout(run, 500);
+    if (immediate) return runProfile();
+    if (!profileDirty.current) {
+      profileDirty.current = true;
+      setWaiting((n) => n + 1);
+    }
+    profileTimer.current = setTimeout(runProfile, 500);
   }
 
   // A user without a saved timezone gets the browser zone saved as soon as the profile is complete.
@@ -161,7 +197,7 @@ export function Settings() {
 
   function updateProfile(patch: Partial<typeof profile.current>) {
     profile.current = { ...profile.current, ...patch };
-    if (patch.citizenships) setCitizenships(patch.citizenships);
+    if (patch.citizenships !== undefined) setCitizenships(patch.citizenships);
     if (patch.residence !== undefined) setResidence(patch.residence);
     if (patch.timezone !== undefined) setTimezone(patch.timezone);
     queueProfile();
@@ -169,27 +205,26 @@ export function Settings() {
 
   function changeMinYoe(v: number | null) {
     setMinYoe(v);
+    yoeValue.current = v;
     clearTimeout(yoeTimer.current);
-    yoeTimer.current = setTimeout(() => {
-      yoeChain.current = yoeChain.current.then(async () => {
-        const ok = await track(async () => {
-          await request("PUT", "/api/me/min-yoe", { min_yoe: v });
-          yoeCommitted.current = v;
-        }, "Couldn't save the minimum experience");
-        if (!ok && alive.current) setMinYoe(yoeCommitted.current);
-        if (ok && alive.current) await refreshRef.current();
-      });
-    }, 500);
+    if (!yoeDirty.current) {
+      yoeDirty.current = true;
+      setWaiting((n) => n + 1);
+    }
+    yoeTimer.current = setTimeout(runYoe, 500);
   }
 
   async function addLocation() {
     if (!locCountry) return;
+    if (addBusy.current) return;
     if (locations.length >= MAX_ITEMS) return setSaveError(`You can add up to ${MAX_ITEMS}`);
+    addBusy.current = true;
     await track(async () => {
       const loc = await request<Location>("POST", "/api/me/locations", { country: locCountry, city: locCity.trim() || null });
       setLocations((l) => [...l, loc]);
       setLocCity("");
     }, "Couldn't add the location");
+    addBusy.current = false;
   }
 
   async function removeLocation(id: number) {
@@ -202,12 +237,15 @@ export function Settings() {
   async function addTitle() {
     const title = titleInput.trim();
     if (!title) return;
+    if (addBusy.current) return;
     if (titles.length >= MAX_ITEMS) return setSaveError(`You can add up to ${MAX_ITEMS}`);
+    addBusy.current = true;
     await track(async () => {
       const t = await request<Title>("POST", "/api/me/titles", { title });
       setTitles((l) => [...l, t]);
       setTitleInput("");
     }, "Couldn't add the title");
+    addBusy.current = false;
   }
 
   async function removeTitle(id: number) {
@@ -224,8 +262,8 @@ export function Settings() {
     }
   };
 
-  const countryOptions = (placeholder: string) => [
-    <option value="">{placeholder}</option>,
+  const countryOptions = (placeholder: string, lockEmpty = false) => [
+    <option value="" disabled={lockEmpty}>{placeholder}</option>,
     ...countries.map((c) => (
       <option value={c.code}>
         {flag(c.code)} {c.name}
@@ -279,7 +317,7 @@ export function Settings() {
               <div>
                 <label class="l" for="residence">Country you live in</label>
                 <select id="residence" value={residence} onChange={(e) => updateProfile({ residence: (e.target as HTMLSelectElement).value })}>
-                  {countryOptions("Choose a country…")}
+                  {countryOptions("Choose a country…", !!residence)}
                 </select>
               </div>
               <div>
@@ -375,7 +413,13 @@ export function Settings() {
           </section>
 
           <div class="savebar" role="status">
-            {saveError ? <span class="err" role="alert">{saveError}</span> : <span class="muted">{saving > 0 ? "Saving…" : "Saved automatically"}</span>}
+            {saveError ? (
+              <span class="err" role="alert">{saveError}</span>
+            ) : (
+              <span class="muted">
+                {saving > 0 || waiting > 0 ? "Saving…" : !residence ? "Choose the country you live in to save your profile" : "Saved automatically"}
+              </span>
+            )}
           </div>
         </div>
       </div>

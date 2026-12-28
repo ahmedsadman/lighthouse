@@ -38,6 +38,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 test("adding a title posts and shows chip without variants", async () => {
@@ -73,7 +74,6 @@ test("timezone defaults to browser zone when unset and is saved with the profile
   await waitFor(() =>
     expect(fn).toHaveBeenCalledWith("/api/me/profile", expect.objectContaining({ method: "PUT", body: JSON.stringify({ residence_country: "PK", timezone: "Asia/Dhaka", citizenships: [] }) })),
   );
-  vi.restoreAllMocks();
 });
 
 test("next-update notice shows hours from me.next_run_at", async () => {
@@ -112,4 +112,84 @@ test("min yoe stepper saves and shows instant hint", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
   await vi.advanceTimersByTimeAsync(600);
   expect(fn).toHaveBeenCalledWith("/api/me/min-yoe", expect.objectContaining({ method: "PUT", body: JSON.stringify({ min_yoe: 1 }) }));
+});
+
+const puts = (fn: ReturnType<typeof vi.fn>, path: string) => fn.mock.calls.filter(([p, i]) => p === path && (i as RequestInit)?.method === "PUT");
+
+test("422 shows the server detail, falling back to Invalid value", async () => {
+  setup({ post: () => new Response(JSON.stringify({ detail: "Title too long" }), { status: 422 }) });
+  const input = await screen.findByLabelText("Job title");
+  fireEvent.input(input, { target: { value: "x" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(await screen.findByText("Title too long")).toBeInTheDocument();
+});
+
+test("adding beyond 20 titles shows the cap message without posting", async () => {
+  const titles = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, title: `T${i}` }));
+  const { fn } = setup({ titles });
+  await screen.findByRole("button", { name: "Remove title T0" });
+  fireEvent.input(screen.getByLabelText("Job title"), { target: { value: "One more" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add title" }));
+  expect(await screen.findByText("You can add up to 20")).toBeInTheDocument();
+  expect(fn.mock.calls.some(([, i]) => (i as RequestInit)?.method === "POST")).toBe(false);
+});
+
+test("double Enter posts once", async () => {
+  const { fn } = setup({ post: (_p, b) => new Response(JSON.stringify({ id: 5, title: b.title }), { status: 201 }) });
+  const input = await screen.findByLabelText("Job title");
+  fireEvent.input(input, { target: { value: "Data Engineer" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByRole("button", { name: "Remove title Data Engineer" });
+  expect(fn.mock.calls.filter(([, i]) => (i as RequestInit)?.method === "POST")).toHaveLength(1);
+});
+
+test("failed min-yoe save rolls back and shows the error", async () => {
+  const fn = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PUT") return new Response(JSON.stringify({ detail: "nope" }), { status: 500 });
+    return new Response("[]", { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  render(<MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Settings /></MeContext.Provider>);
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  expect(screen.getByTestId("min-yoe")).toHaveTextContent("1 yrs");
+  await vi.advanceTimersByTimeAsync(600);
+  expect(screen.getByText("nope")).toBeInTheDocument();
+  expect(screen.getByTestId("min-yoe")).toHaveTextContent("Any");
+});
+
+test("residence unset: no profile PUT and status explains why", async () => {
+  const { fn } = setup();
+  const sel = (await screen.findByLabelText("Citizenship(s)")) as HTMLSelectElement;
+  await screen.findAllByText(/Germany/);
+  vi.useFakeTimers();
+  fireEvent.change(sel, { target: { value: "DE" } });
+  expect(screen.getByText("Saving…")).toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(600);
+  expect(puts(fn, "/api/me/profile")).toHaveLength(0);
+  expect(screen.getByText("Choose the country you live in to save your profile")).toBeInTheDocument();
+});
+
+test("removing a citizenship saves the shorter list; nothing is sent at 400 ms", async () => {
+  const { fn } = setup({ me: { ...ME, residence_country: "PK", timezone: "UTC", citizenships: ["DE", "PK"] } });
+  const btn = await screen.findByRole("button", { name: "Remove citizenship Germany" });
+  vi.useFakeTimers();
+  fireEvent.click(btn);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(puts(fn, "/api/me/profile")).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(puts(fn, "/api/me/profile")[0][1]).toEqual(expect.objectContaining({ body: JSON.stringify({ residence_country: "PK", timezone: "UTC", citizenships: ["PK"] }) }));
+});
+
+test("unmounting flushes pending profile and min-yoe saves", async () => {
+  const { fn } = setup({ me: { ...ME, residence_country: "PK", timezone: "UTC" } });
+  const sel = (await screen.findByLabelText("Citizenship(s)")) as HTMLSelectElement;
+  await screen.findAllByText(/Germany/);
+  fireEvent.change(sel, { target: { value: "DE" } });
+  fireEvent.click(screen.getByRole("button", { name: "Increase min YoE" }));
+  cleanup();
+  await waitFor(() => expect(puts(fn, "/api/me/profile")).toHaveLength(1));
+  expect(puts(fn, "/api/me/profile")[0][1]).toEqual(expect.objectContaining({ body: JSON.stringify({ residence_country: "PK", timezone: "UTC", citizenships: ["DE"] }) }));
+  await waitFor(() => expect(puts(fn, "/api/me/min-yoe")).toHaveLength(1));
 });
