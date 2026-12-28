@@ -16,8 +16,8 @@ async def settings():
 
 
 @pytest_asyncio.fixture
-async def app(engine, settings):
-    app = create_app(settings, make_session_factory(engine))
+async def app(engine, settings, tmp_path):
+    app = create_app(settings, make_session_factory(engine), frontend_dist=tmp_path / "nope")
 
     @app.get("/_test/active")
     async def active(user: User = Depends(require_active)):

@@ -21,6 +21,18 @@ def _idle(request: Request) -> timedelta:
     return timedelta(minutes=request.app.state.settings.session_idle_minutes)
 
 
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=int(_idle(request).total_seconds()),
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
 @router.post("/auth/register", status_code=201, response_model=StatusOut)
 async def register(body: RegisterIn, db: AsyncSession = Depends(get_db)):
     exists = (await db.execute(select(User.id).where(User.email == body.email))).first()
@@ -40,17 +52,8 @@ async def login(body: LoginIn, request: Request, response: Response, db: AsyncSe
     ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
     if user is None or not ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    idle = _idle(request)
-    token = await sessions.create_session(db, user.id, idle)
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        max_age=int(idle.total_seconds()),
-        httponly=True,
-        samesite="lax",
-        secure=request.url.scheme == "https",
-        path="/",
-    )
+    token = await sessions.create_session(db, user.id, _idle(request))
+    _set_session_cookie(response, request, token)
     return {"status": user.status}
 
 
@@ -60,7 +63,9 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)):
     if token:
         await sessions.delete_session(db, token)
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE_NAME, path="/")
+    response.delete_cookie(
+        COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=request.url.scheme == "https"
+    )
     return response
 
 
@@ -69,4 +74,6 @@ async def extend(request: Request, db: AsyncSession = Depends(get_db)):
     token = request.cookies.get(COOKIE_NAME)
     if not token or not await sessions.extend_session(db, token, _idle(request)):
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return Response(status_code=204)
+    response = Response(status_code=204)
+    _set_session_cookie(response, request, token)
+    return response

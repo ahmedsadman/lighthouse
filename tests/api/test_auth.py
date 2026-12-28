@@ -120,3 +120,14 @@ async def test_admin_passes_admin_dep(client, make_user):
     await make_user(status="approved", is_admin=True)
     await client.post("/api/auth/login", json=CREDS)
     assert (await client.get("/_test/admin")).status_code == 200
+
+
+async def test_extend_resets_cookie_lifetime(client, make_user):
+    await make_user()
+    await client.post("/api/auth/login", json=CREDS)
+    r = await client.post("/api/session/extend")
+    cookie = r.headers["set-cookie"].lower()
+    assert "lh_session=" in cookie
+    assert "max-age=1800" in cookie
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie

@@ -20,7 +20,7 @@ def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTE
 
         @app.get("/{path:path}", include_in_schema=False)
         async def spa(path: str):
-            if path.startswith("api/"):
+            if path == "api" or path.startswith("api/"):
                 raise HTTPException(status_code=404)
             candidate = (root / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(root):
