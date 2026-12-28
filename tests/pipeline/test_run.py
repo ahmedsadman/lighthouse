@@ -1,0 +1,471 @@
+import json
+import logging
+import zlib
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from lighthouse.config import Settings
+from lighthouse.db import make_session_factory
+from lighthouse.matching.normalize import builtin_chips, normalize
+from lighthouse.models import (AtsBoard, Job, PurgedJob, Run, SearchLocation, SearchTitle, TitleChip,
+                               TitleWordCount, User, UserJob)
+from lighthouse.pipeline.llm import Classification, LLMJobError, LLMStopError, LLMUsage, Loc, RemoteScope
+from lighthouse.pipeline.run import RunReport, execute_run
+from lighthouse.sources.base import FetchBatch, RawJob
+
+ZERO = LLMUsage(0, 0, 0.0)
+
+
+# ─── Fakes ──────────────────────────────────────────────────────────────
+
+
+class FakeSource:
+    def __init__(self, name: str, batches: list[FetchBatch]):
+        self.name = name
+        self.batches = batches
+        self.contexts = []
+
+    async def fetch(self, ctx):
+        self.contexts.append(ctx)
+        for b in self.batches:
+            yield b
+
+
+def relocation_cls(city="Berlin", country="DE") -> Classification:
+    return Classification(relocation_support=True, visa_sponsorship="yes", titles=["Backend Engineer"],
+                          locations=[Loc(city=city, country=country)], work_mode="onsite",
+                          employment_type="full_time")
+
+
+def remote_cls() -> Classification:
+    return Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Registered Nurse"],
+                          work_mode="remote", employment_type="full_time",
+                          remote_scope=RemoteScope(type="worldwide"))
+
+
+class FakeLLM:
+    """`script` items are consumed per classify call (Classification or exception); then `by_title` is used."""
+
+    def __init__(self, script=None, variants=None, cls_usage=ZERO, var_usage=ZERO):
+        self.script = list(script or [])
+        self.variants = variants or {}
+        self.cls_usage = cls_usage
+        self.var_usage = var_usage
+        self.classified: list[str] = []
+        self.expanded: list[str] = []
+
+    @property
+    def calls(self) -> int:
+        return len(self.classified)
+
+    @property
+    def classified_titles(self) -> set[str]:
+        return set(self.classified)
+
+    async def classify(self, job):
+        self.classified.append(job.title)
+        if self.script:
+            item = self.script.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item, self.cls_usage
+        return (remote_cls() if "Nurse" in job.title else relocation_cls()), self.cls_usage
+
+    async def expand_title(self, title):
+        self.expanded.append(title)
+        return list(self.variants.get(title, [])), self.var_usage
+
+
+# ─── Helpers ────────────────────────────────────────────────────────────
+
+
+def raw(sid, title, location, desc="", source="greenhouse", company="Kestrel Pay", remote=None, posted=None,
+        board=None, tags=()):
+    return RawJob(source, sid, f"https://jobs/{source}/{sid}", title, company, location, desc, posted, remote,
+                  tuple(tags), board)
+
+
+BERLIN = raw("1", "Backend Engineer (Berlin)", "Berlin, Germany", "We offer visa sponsorship.")
+PARIS = raw("2", "Backend Engineer (Paris)", "Paris, France", "We offer visa sponsorship.")
+NURSE = raw("3", "Registered Nurse", "Remote", "Work from anywhere.", company="CarePlus", remote=True)
+MARKETING = raw("4", "Marketing Manager", "Berlin, Germany", "Visa sponsorship.")
+DATA = raw("5", "Data Engineer", "Remote", "Fully remote.", remote=True)
+SCENARIO = [BERLIN, PARIS, NURSE, MARKETING, DATA]
+
+
+def settings() -> Settings:
+    return Settings(openrouter_api_key="k", secret_key="s", _env_file=None)
+
+
+async def add_user(db, email, status, title, targets=(), residence=None, llm_chip=True) -> int:
+    user = User(email=email, password_hash="x", status=status, residence_country=residence)
+    db.add(user)
+    await db.flush()
+    for country, city in targets:
+        db.add(SearchLocation(user_id=user.id, country=country, city=city))
+    st = SearchTitle(user_id=user.id, title=title)
+    db.add(st)
+    await db.flush()
+    for phrase in builtin_chips(title):
+        db.add(TitleChip(title_id=st.id, chip=phrase, chip_normalized=" ".join(sorted(normalize(phrase))),
+                         origin="builtin"))
+    if llm_chip:  # pretend variants were generated earlier; this chip never matches the scenario jobs
+        db.add(TitleChip(title_id=st.id, chip=f"{title} xyzzy", chip_normalized=f"{title} xyzzy", origin="llm"))
+    await db.commit()
+    return user.id
+
+
+@pytest.fixture
+async def users(session):
+    a = await add_user(session, "a@x", "approved", "Backend Engineer", [("DE", "Berlin")], residence="EG")
+    b = await add_user(session, "b@x", "approved", "Registered Nurse", [], residence="PT")
+    c = await add_user(session, "c@x", "pending", "Data Engineer", [], residence="PT")
+    return {"A": a, "B": b, "C": c}
+
+
+async def new_run(db) -> int:
+    run = Run(trigger="manual")
+    db.add(run)
+    await db.commit()
+    return run.id
+
+
+class Beat:
+    def __init__(self):
+        self.count = 0
+
+    async def __call__(self):
+        self.count += 1
+
+
+async def run_once(engine, session, sources, llm, beat=None) -> RunReport:
+    run_id = await new_run(session)
+    return await execute_run(make_session_factory(engine), run_id, sources, llm, settings(), beat or Beat())
+
+
+async def user_jobs(db, user_id) -> set[str]:
+    rows = await db.execute(
+        select(Job.title_raw).join(UserJob, UserJob.job_id == Job.id).where(UserJob.user_id == user_id)
+    )
+    return set(rows.scalars())
+
+
+async def job_by_sid(db, sid, source="greenhouse") -> Job:
+    stmt = select(Job).where(Job.source == source, Job.source_job_id == sid)
+    return (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one()
+
+
+# ─── Tests ──────────────────────────────────────────────────────────────
+
+
+async def test_only_needed_jobs_classified(engine, session, fixed_now, users):
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", SCENARIO)])], llm)
+    assert llm.classified_titles == {"Backend Engineer (Berlin)", "Registered Nurse"}
+    assert await user_jobs(session, users["A"]) == {"Backend Engineer (Berlin)"}
+    assert await user_jobs(session, users["B"]) == {"Registered Nurse"}
+    assert await user_jobs(session, users["C"]) == set()
+    funnel = report.details["funnel"]
+    assert funnel["title_match"] == 3
+    assert funnel == {"fetched": 5, "unchanged": 0, "new_or_changed": 5, "title_match": 3, "gate_passed": 2,
+                      "classified": 2, "dup_reused": 0, "new_user_rows": 2, "users_with_new": 2}
+    assert report.details["sources"]["greenhouse"] | {"seconds": 0} == {
+        "fetched": 5, "new_or_changed": 5, "matched": 3, "errors": 0, "seconds": 0}
+    assert (report.status, report.jobs_fetched, report.jobs_classified, report.error_summary) == ("ok", 5, 2, None)
+    stored = set((await session.execute(select(Job.title_raw))).scalars())
+    assert stored == {"Backend Engineer (Berlin)", "Backend Engineer (Paris)", "Registered Nurse"}
+    berlin = await job_by_sid(session, "1")
+    assert (berlin.cls_status, berlin.gate_status, berlin.gate_paths) == ("done", "passed", ["relocation"])
+    assert berlin.cls_content_hash == berlin.content_hash and berlin.classified_at == fixed_now.now
+    assert berlin.locations == [{"city": "Berlin", "country": "DE"}] and berlin.visa_sponsorship == "yes"
+    paris = await job_by_sid(session, "2")
+    assert (paris.cls_status, paris.gate_status) == ("pending", "pending")
+    row = (await session.execute(select(UserJob).where(UserJob.user_id == users["B"]))).scalar_one()
+    assert (row.match_kind, row.remote_label, row.run_id) == ("remote", "worldwide", report.run_id)
+    run = await session.get(Run, report.run_id)
+    await session.refresh(run)
+    assert (run.status, run.jobs_fetched, run.jobs_classified) == ("ok", 5, 2)
+    assert run.started_at == fixed_now.now and run.finished_at is not None and run.details == report.details
+
+
+async def test_himalayas_context_uses_approved_titles_and_countries(engine, session, fixed_now, users):
+    session.add(AtsBoard(ats="greenhouse", slug="kestrel", origin="manual"))
+    session.add(AtsBoard(ats="lever", slug="gone", origin="manual", active=False))
+    await session.commit()
+    src = FakeSource("himalayas", [])
+    await run_once(engine, session, [src], FakeLLM())
+    ctx = src.contexts[0]
+    assert sorted(ctx.titles) == ["Backend Engineer", "Registered Nurse"]
+    assert ctx.countries == frozenset({"DE"})
+    assert [(b.ats, b.slug) for b in ctx.boards] == [("greenhouse", "kestrel")]
+    assert ctx.lookback == timedelta(days=60) and ctx.now == fixed_now.now
+
+
+async def test_second_run_unchanged_jobs_not_reclassified(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", SCENARIO)])
+    await run_once(engine, session, [src], FakeLLM())
+    fixed_now.advance(days=2)
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert llm.calls == 0
+    funnel = report.details["funnel"]
+    assert (funnel["unchanged"], funnel["new_or_changed"], funnel["new_user_rows"]) == (3, 2, 0)
+    assert (await job_by_sid(session, "1")).last_seen_at == fixed_now.now
+
+
+async def test_changed_job_is_reclassified(engine, session, fixed_now, users):
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], FakeLLM())
+    changed = raw("1", BERLIN.title, BERLIN.location, "We offer visa sponsorship and relocation.")
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [changed])])], llm)
+    assert llm.calls == 1 and report.details["funnel"]["new_or_changed"] == 1
+    assert report.details["funnel"]["new_user_rows"] == 0  # already in A's permanent log
+
+
+async def test_hn_matches_on_description(engine, session, fixed_now, users):
+    post = raw("hn1", "Acme | Berlin | Onsite", None, "Hiring: Registered Nurse and Backend Engineer. Remote ok.",
+               source="hn", company=None)
+    llm = FakeLLM(script=[remote_cls()])
+    report = await run_once(engine, session, [FakeSource("hn", [FetchBatch("hn", [post])])], llm)
+    assert report.details["funnel"]["title_match"] == 1 and llm.calls == 1
+    assert await user_jobs(session, users["B"]) == {"Acme | Berlin | Onsite"}
+
+
+async def test_duplicate_reuses_classification(engine, session, fixed_now, users):
+    gh = raw("g1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship offered.")
+    hi = raw("h1", "Backend Engineer", "Berlin, Germany", "We sponsor visas.", source="himalayas")
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [gh])]),
+                                              FakeSource("himalayas", [FetchBatch("himalayas", [hi])])], llm)
+    assert llm.calls == 1
+    assert report.details["funnel"]["dup_reused"] == 1
+    original, dup = await job_by_sid(session, "g1"), await job_by_sid(session, "h1", "himalayas")
+    assert dup.duplicate_of == original.id and dup.cls_status == "done"
+    assert dup.locations == original.locations and dup.visa_sponsorship == original.visa_sponsorship
+    assert dup.cls_content_hash == dup.content_hash
+    rows = (await session.execute(select(UserJob.user_id, UserJob.job_id))).all()
+    assert rows == [(users["A"], original.id)]
+
+
+async def test_duplicate_in_later_run_reuses_existing_classification(engine, session, fixed_now, users):
+    gh = raw("g1", "Backend Engineer", "Berlin, Germany", "Visa sponsorship offered.")
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [gh])])], FakeLLM())
+    hi = raw("h1", "Backend Engineer", "Berlin, Germany", "We sponsor visas.", source="himalayas")
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("himalayas", [FetchBatch("himalayas", [hi])])], llm)
+    assert llm.calls == 0 and report.details["funnel"]["dup_reused"] == 1
+    assert (await job_by_sid(session, "h1", "himalayas")).duplicate_of == (await job_by_sid(session, "g1")).id
+    assert await session.scalar(select(func.count()).select_from(UserJob)) == 1
+
+
+async def pending_count(db) -> int:
+    return await db.scalar(select(func.count()).select_from(Job).where(Job.cls_status == "pending",
+                                                                       Job.gate_status == "passed"))
+
+
+async def test_key_limit_marks_partial_and_keeps_pending(engine, session, fixed_now, users):
+    jobs = [raw(str(i), f"Backend Engineer {i}", "Berlin, Germany", "Visa sponsorship.", company=f"Co{i}")
+            for i in range(3)]
+    llm = FakeLLM(script=[relocation_cls(), LLMStopError("key limit reached")])
+    r = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", jobs)])], llm)
+    assert r.status == "partial" and await pending_count(session) >= 1
+    assert llm.calls == 2 and r.jobs_classified == 1
+    assert "key limit reached" in r.error_summary and "2 jobs left pending" in r.error_summary
+    run = await session.get(Run, r.run_id)
+    await session.refresh(run)
+    assert (run.status, run.error_summary) == ("partial", r.error_summary)
+    # next run picks the pending jobs up again
+    llm2 = FakeLLM()
+    r2 = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", jobs)])], llm2)
+    assert r2.status == "ok" and llm2.calls == 2 and await pending_count(session) == 0
+    assert len(await user_jobs(session, users["A"])) == 3
+
+
+async def test_job_error_retries_then_fails_after_3(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])
+    for attempt in (1, 2, 3):
+        llm = FakeLLM(script=[LLMJobError("bad json")])
+        report = await run_once(engine, session, [src], llm)
+        job = await job_by_sid(session, "1")
+        assert llm.calls == 1 and report.status == "ok"
+        assert job.cls_attempts == attempt and job.cls_error == "bad json"
+        assert job.cls_status == ("failed" if attempt == 3 else "pending")
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    assert llm.calls == 0 and await user_jobs(session, users["A"]) == set()
+
+
+async def test_pending_job_without_matching_user_not_retried(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])
+    await run_once(engine, session, [src], FakeLLM(script=[LLMJobError("boom")]))
+    user = await session.get(User, users["A"])
+    user.status = "suspended"
+    await session.commit()
+    llm = FakeLLM()
+    await run_once(engine, session, [], llm)
+    assert llm.calls == 0
+
+
+async def test_variants_generated_for_titles_without_llm_chips(engine, session, fixed_now):
+    a = await add_user(session, "a@x", "approved", "Backend Engineer", [("DE", None)], llm_chip=False)
+    await add_user(session, "b@x", "approved", "Registered Nurse", llm_chip=True)
+    await add_user(session, "c@x", "pending", "Data Engineer", llm_chip=False)
+    llm = FakeLLM(variants={"Backend Engineer": ["api developer", "backend engineer"]})
+    api = raw("9", "Senior API Developer", "Munich, Germany", "Visa sponsorship.")
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [api])])], llm)
+    assert llm.expanded == ["Backend Engineer"]
+    chips = (await session.execute(select(TitleChip.chip, TitleChip.chip_normalized).where(
+        TitleChip.origin == "llm", TitleChip.chip == "api developer"))).all()
+    assert chips == [("api developer", "api developer")]
+    assert report.details["funnel"]["title_match"] == 1
+    assert await user_jobs(session, a) == {"Senior API Developer"}
+
+
+async def test_report_totals_include_expansion_usage(engine, session, fixed_now):
+    await add_user(session, "a@x", "approved", "Backend Engineer", [("DE", None)], llm_chip=False)
+    llm = FakeLLM(variants={"Backend Engineer": ["server engineer"]}, var_usage=LLMUsage(10, 5, 0.001),
+                  cls_usage=LLMUsage(100, 20, 0.01))
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], llm)
+    assert (report.tokens_in, report.tokens_out) == (110, 25)
+    assert report.cost_usd == pytest.approx(0.011)
+    run = await session.get(Run, report.run_id)
+    await session.refresh(run)
+    assert (run.tokens_in, run.tokens_out, run.cost_usd) == (110, 25, pytest.approx(0.011))
+
+
+async def test_word_counts_saved_only_for_chip_words(engine, session, fixed_now, users):
+    session.add(TitleWordCount(word="obsolete", count=7))
+    await session.commit()
+    jobs = [raw("1", "Backend Engineer", "Paris"), raw("2", "Marketing Manager", "Paris"),
+            raw("3", "Backend Developer", "Paris"), raw("4", "Data Analyst", "Paris")]
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", jobs)])], FakeLLM())
+    session.expire_all()
+    counts = dict((await session.execute(select(TitleWordCount.word, TitleWordCount.count))).all())
+    # vocabulary: chips of all users (incl. pending C's "data engineer" group)
+    assert counts == {"backend": 2, "engineer": 1, "developer": 1, "data": 1}
+
+
+async def test_word_counts_kept_when_nothing_fetched(engine, session, fixed_now, users):
+    session.add(TitleWordCount(word="backend", count=7))
+    await session.commit()
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", error="HTTP 500")])],
+                   FakeLLM())
+    session.expire_all()
+    assert (await session.execute(select(TitleWordCount.word, TitleWordCount.count))).all() == [("backend", 7)]
+
+
+async def test_purge_runs_first(engine, session, fixed_now, users):
+    old = fixed_now.now - timedelta(days=100)
+    stale = raw("1", BERLIN.title, BERLIN.location, BERLIN.description, posted=old)
+    from lighthouse.pipeline.store import upsert_jobs
+    await upsert_jobs(session, [stale], old)
+    # same posting listed again (unknown date this time): must not come back after the purge
+    again = raw("1", BERLIN.title, BERLIN.location, BERLIN.description)
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [again])])], llm)
+    assert await session.scalar(select(func.count()).select_from(Job)) == 0
+    assert await session.get(PurgedJob, ("greenhouse", "1")) is not None
+    funnel = report.details["funnel"]
+    assert (funnel["unchanged"], funnel["new_or_changed"], llm.calls) == (0, 0, 0)
+
+
+async def test_lookback_skips_old_new_postings(engine, session, fixed_now, users):
+    old = raw("1", BERLIN.title, BERLIN.location, BERLIN.description, posted=fixed_now.now - timedelta(days=61))
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [old])])],
+                            FakeLLM())
+    assert report.details["funnel"]["new_or_changed"] == 0
+    assert await session.scalar(select(func.count()).select_from(Job)) == 0
+
+
+async def test_closure_only_for_complete_batches(engine, session, fixed_now, users):
+    ok_board = AtsBoard(ats="greenhouse", slug="ok", origin="manual")
+    bad_board = AtsBoard(ats="greenhouse", slug="bad", origin="manual")
+    session.add_all([ok_board, bad_board])
+    await session.commit()
+    kept = raw("k", "Backend Engineer A", "Paris", board=ok_board.id)
+    gone = raw("g", "Backend Engineer B", "Paris", board=ok_board.id)
+    other = raw("o", "Backend Engineer C", "Paris", board=bad_board.id)
+    feed = raw("f", "Backend Engineer D", "Paris", source="wwr")
+    first = [FakeSource("greenhouse", [FetchBatch("greenhouse", [kept, gone], board_id=ok_board.id, complete=True),
+                                       FetchBatch("greenhouse", [other], board_id=bad_board.id, complete=True)]),
+             FakeSource("wwr", [FetchBatch("wwr", [feed])])]
+    await run_once(engine, session, first, FakeLLM())
+    now = fixed_now.advance(days=1)
+    second = [FakeSource("greenhouse", [FetchBatch("greenhouse", [kept], board_id=ok_board.id, complete=True),
+                                        FetchBatch("greenhouse", board_id=bad_board.id, status=503,
+                                                   error="HTTP 503")]),
+              FakeSource("wwr", [FetchBatch("wwr", [])])]
+    report = await run_once(engine, session, second, FakeLLM())
+    assert (await job_by_sid(session, "g")).closed_at == now
+    assert (await job_by_sid(session, "k")).closed_at is None
+    assert (await job_by_sid(session, "o")).closed_at is None
+    assert (await job_by_sid(session, "f", "wwr")).closed_at is None
+    assert report.details["sources"]["greenhouse"]["errors"] == 1
+
+
+async def test_heartbeat_called_between_stages(engine, session, fixed_now, users):
+    beat = Beat()
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", SCENARIO)])], FakeLLM(),
+                   beat)
+    assert beat.count >= 5
+
+
+async def test_unexpected_error_marks_run_failed(engine, session, fixed_now, users):
+    class Boom:
+        name = "greenhouse"
+
+        async def classify(self, job):
+            raise RuntimeError("kaput")
+
+        async def expand_title(self, title):
+            return [], ZERO
+
+    run_id = await new_run(session)
+    with pytest.raises(RuntimeError, match="kaput"):
+        await execute_run(make_session_factory(engine), run_id,
+                          [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], Boom(), settings(),
+                          Beat())
+    run = await session.get(Run, run_id)
+    await session.refresh(run)
+    assert run.status == "failed" and "kaput" in run.error_summary and run.finished_at is not None
+
+
+async def test_logs_one_run_finished_line(engine, session, fixed_now, users, caplog):
+    caplog.set_level(logging.INFO, logger="lighthouse.run")
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", SCENARIO)])],
+                            FakeLLM())
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "lighthouse.run"]
+    assert len(lines) == 1
+    assert lines[0]["event"] == "run_finished" and lines[0]["run_id"] == report.run_id
+    assert lines[0]["status"] == "ok" and lines[0]["details"] == report.details
+
+
+async def test_description_sent_to_llm_decompressed(engine, session, fixed_now, users):
+    seen = []
+
+    class Spy(FakeLLM):
+        async def classify(self, job):
+            seen.append(job.description)
+            return await super().classify(job)
+
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])
+    await run_once(engine, session, [src], Spy(script=[LLMJobError("x")]))
+    await run_once(engine, session, [src], Spy())  # retry reads the stored (compressed) description
+    assert seen == [BERLIN.description, BERLIN.description]
+    assert zlib.decompress((await job_by_sid(session, "1")).description_z).decode() == BERLIN.description
+
+
+async def test_changed_job_nobody_wants_keeps_snapshot(engine, session, fixed_now, users):
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], FakeLLM())
+    user = await session.get(User, users["A"])
+    user.status = "suspended"
+    await session.commit()
+    now = fixed_now.advance(days=1)
+    changed = raw("1", BERLIN.title, BERLIN.location, "Totally new text.")
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [changed])])],
+                            FakeLLM())
+    job = await job_by_sid(session, "1")
+    assert report.details["funnel"]["title_match"] == 0
+    assert job.cls_status == "done" and job.content_hash == job.cls_content_hash and job.last_seen_at == now
