@@ -1,0 +1,163 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Me, MeContext } from "../me";
+import { Admin } from "./Admin";
+
+const ME: Me = { id: 1, email: "root@x.io", is_admin: true, status: "approved", residence_country: null, timezone: null, min_yoe: null, citizenships: [], next_run_at: null, last_updated_at: null };
+const user = (o: object) => ({ id: 2, email: "u@x.io", status: "approved", is_admin: false, residence_country: "PK", created_at: "2026-12-20T00:00:00Z", last_active_at: null, online: false, title_count: 1, location_count: 1, ...o });
+const STATS = { next_run_at: null, interval_hours: 48, spend_30d_usd: 0.41, runs_30d: 15, jobs_stored: 6812 };
+const run = (o: object) => ({ id: 10, trigger: "scheduled", status: "ok", queued_at: "2026-12-28T08:59:00Z", started_at: "2026-12-28T09:00:00Z", finished_at: null, duration_seconds: 862, jobs_fetched: 241388, jobs_classified: 214, tokens_in: 512000, tokens_out: 48000, cost_usd: 0.071, details: null, error_summary: null, ...o });
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+
+interface Opts {
+  users?: () => unknown[];
+  runs?: () => unknown[];
+  routes?: (method: string, path: string) => Response | undefined;
+}
+function setup(o: Opts = {}) {
+  const fn = vi.fn(async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const custom = o.routes?.(method, path);
+    if (custom) return custom;
+    if (path === "/api/admin/users") return json(o.users?.() ?? []);
+    if (path.startsWith("/api/admin/runs") && method === "GET") return json(o.runs?.() ?? []);
+    if (path === "/api/admin/stats") return json(STATS);
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal("fetch", fn);
+  render(
+    <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+      <Admin />
+    </MeContext.Provider>,
+  );
+  return fn;
+}
+
+beforeEach(() => window.history.replaceState(null, "", "/admin"));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+test("approve moves user out of pending", async () => {
+  let approved = false;
+  const fn = setup({
+    users: () => [user({ id: 2, email: "new@x.io", status: approved ? "approved" : "pending" })],
+    routes: (m, p) => {
+      if (m === "POST" && p === "/api/admin/users/2/approve") {
+        approved = true;
+        return new Response(null, { status: 204 });
+      }
+    },
+  });
+  expect(await screen.findByText("1 pending")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(screen.queryByText("1 pending")).toBeNull());
+  expect(screen.getByText("Approved")).toBeInTheDocument();
+  expect(fn).toHaveBeenCalledWith("/api/admin/users/2/approve", expect.objectContaining({ method: "POST" }));
+});
+
+test("own row shows no actions and delete asks for confirmation", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  const fn = setup({ users: () => [user({ id: 1, email: "root@x.io", is_admin: true }), user({ id: 3, email: "bad@x.io", status: "rejected" })] });
+  await screen.findByText("bad@x.io");
+  expect(screen.queryByRole("button", { name: "Suspend" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(window.confirm).toHaveBeenCalled();
+  expect(fn).not.toHaveBeenCalledWith("/api/admin/users/3", expect.anything());
+});
+
+test("variants drawer lists chips and regenerate posts", async () => {
+  const fn = setup({
+    users: () => [user({ id: 2 })],
+    routes: (m, p) => (p === "/api/admin/users/2/variants" ? json([{ title_id: 9, title: "Data Engineer", chips: [{ chip: "ETL Developer", origin: "llm" }, { chip: "Data Engineer", origin: "builtin" }] }]) : undefined),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  expect(await screen.findByText("ETL Developer")).toHaveClass("llm");
+  expect(screen.getByText("Variants will be regenerated on the next run.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate Data Engineer" }));
+  await waitFor(() => expect(fn).toHaveBeenCalledWith("/api/admin/titles/9/regenerate", expect.objectContaining({ method: "POST" })));
+});
+
+async function openRuns() {
+  fireEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+}
+
+test("tab is kept in the URL hash", async () => {
+  setup();
+  await openRuns();
+  expect(window.location.hash).toBe("#runs");
+});
+
+test("run now disabled while running (409 shows Run in progress)", async () => {
+  const fn = setup({
+    runs: () => [run({ id: 1 })],
+    routes: (m) => (m === "POST" ? json({ detail: "A run is already queued or running" }, 409) : undefined),
+  });
+  await openRuns();
+  const btn = await screen.findByRole("button", { name: /Run now/ });
+  fireEvent.click(btn);
+  const busy = await screen.findByRole("button", { name: "Run in progress" });
+  expect(busy).toBeDisabled();
+  expect(fn).toHaveBeenCalledWith("/api/admin/runs", expect.objectContaining({ method: "POST" }));
+});
+
+test("run now is disabled when a listed run is running, and polls every 10s until it finishes", async () => {
+  const timers: { cb: () => void; cleared: boolean }[] = [];
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms: number) => {
+    if (ms !== 10_000) return realSet(cb, ms);
+    timers.push({ cb, cleared: false });
+    return -timers.length; // negative ids mark our fake timers
+  }) as any);
+  vi.spyOn(globalThis, "clearInterval").mockImplementation(((id: number) => {
+    if (id < 0) timers[-id - 1].cleared = true;
+    else realClear(id);
+  }) as any);
+  let status = "running";
+  const fn = setup({ runs: () => [run({ id: 1, status, started_at: null })] });
+  await openRuns();
+  expect(await screen.findByRole("button", { name: "Run in progress" })).toBeDisabled();
+  expect(screen.getByText("Queued", { selector: "td" })).toBeInTheDocument();
+  await waitFor(() => expect(timers.some((t) => !t.cleared)).toBe(true));
+  const poll = timers[0];
+  const calls = () => fn.mock.calls.filter(([p]) => String(p).startsWith("/api/admin/runs")).length;
+  const before = calls();
+  status = "ok";
+  poll.cb();
+  await waitFor(() => expect(calls()).toBe(before + 1));
+  expect(await screen.findByRole("button", { name: /Run now/ })).toBeEnabled();
+  await waitFor(() => expect(poll.cleared).toBe(true));
+});
+
+test("expanding run shows funnel numbers from details", async () => {
+  setup({
+    runs: () => [run({ details: { funnel: { fetched: 241388, new_user_rows: 57, classified: 214 }, sources: { greenhouse: { fetched: 162904, new_or_changed: 1121, matched: 402, errors: 38, seconds: 490 } } } })],
+  });
+  await openRuns();
+  expect(await screen.findByText("512k / 48k")).toBeInTheDocument();
+  expect(screen.getByText("$0.071")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Expand run 10" }));
+  const d = within(document.querySelector("tr.detail") as HTMLElement);
+  expect(d.getByText("241,388")).toBeInTheDocument();
+  expect(d.getByText("57")).toBeInTheDocument();
+  expect(d.getByText("greenhouse")).toBeInTheDocument();
+  expect(d.getByText("162,904")).toBeInTheDocument();
+});
+
+test("run without details expands gracefully", async () => {
+  setup({ runs: () => [run({ details: null })] });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand run 10" }));
+  expect(screen.getByText("No details recorded for this run.")).toBeInTheDocument();
+});
+
+test("partial run shows error_summary", async () => {
+  setup({ runs: () => [run({ status: "partial", error_summary: "OpenRouter key limit reached" })] });
+  await openRuns();
+  expect(await screen.findByText(/OpenRouter key limit reached/)).toHaveClass("err");
+  expect(screen.getByText("Partial")).toBeInTheDocument();
+});

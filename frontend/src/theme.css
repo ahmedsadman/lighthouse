@@ -141,3 +141,54 @@ table.jobs tr.closed td { color: var(--muted); filter: grayscale(1); }
   .settings .side { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
   .settings .row2, .settings .add-row.three { grid-template-columns: 1fr; }
 }
+
+/* admin pages */
+.headrow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
+.headrow h1 { margin: 0; }
+.tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+.tabs button { border: 0; background: none; font: inherit; padding: 7px 14px; border-radius: var(--radius); color: var(--muted); cursor: pointer; }
+.tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(29, 42, 31, 0.06); }
+.tabs .count { display: inline-block; margin-left: 6px; background: var(--amber-bg); color: var(--amber); border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+.tcard { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); overflow-x: auto; margin-bottom: 14px; }
+.tcard table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tcard th { text-align: left; font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.tcard td { padding: 11px 14px; border-bottom: 1px solid var(--row); vertical-align: middle; }
+.tcard tr:last-child > td { border-bottom: 0; }
+.tcard .right { text-align: right; white-space: nowrap; }
+.tcard .mono { font-family: var(--mono); font-size: 12px; }
+.tcard tr.pending td { background: #fdfaf2; }
+.uemail b { display: block; font-weight: 600; }
+.uemail span { color: var(--muted); font-size: 12px; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; padding: 2px 9px; border-radius: 999px; }
+.st::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st.ok { background: var(--accent-soft); color: var(--accent-text); }
+.st.pend { background: var(--amber-bg); color: var(--amber); }
+.st.bad { background: var(--red-bg); color: var(--red); }
+.st.run { background: var(--blue-bg); color: var(--blue); }
+.btn.sm { min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 10px; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.danger { color: var(--red); }
+.btn.primary.danger { color: #fff; }
+.chip.llm { background: var(--blue-bg); border-color: transparent; color: var(--blue); }
+.chip.builtin { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+.tcard tr.drawer td { background: #fbfcfa; padding: 14px 18px; }
+.variant-row { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; flex-wrap: wrap; }
+.variant-row b { min-width: 160px; }
+.variant-row .chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+.stat .k { color: var(--muted); font-size: 12px; }
+.stat .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
+.tcard tr.detail td { background: #fbfcfa; padding: 14px 18px 16px; }
+.funnel { display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; flex-wrap: wrap; }
+.funnel div { background: #fff; border: 1px solid var(--row); border-radius: 12px; padding: 8px 12px; min-width: 110px; }
+.funnel div b { display: block; font-size: 15px; }
+.funnel div span { color: var(--muted); font-size: 11.5px; }
+.funnel .arr { border: none; background: none; min-width: 0; padding: 8px 0; color: #a3ad9f; display: flex; align-items: center; }
+.tcard table.mini th { padding: 6px 10px; }
+.tcard table.mini td { padding: 6px 10px; font-size: 12.5px; }
+.err { color: var(--red); font-size: 12.5px; }
+.tcard td.errrow { padding-top: 0; }
+.expander { border: 0; background: none; cursor: pointer; color: var(--muted); font: inherit; }
+@media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
