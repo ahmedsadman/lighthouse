@@ -30,7 +30,6 @@ CLASSIFICATION = {
     "company": "Acme",
     "locations": [{"city": "Berlin", "country": "DE"}],
     "work_mode": "remote",
-    "employment_type": "full_time",
     "remote_scope": {
         "type": "countries",
         "countries": ["DE", "NL"],
@@ -502,3 +501,76 @@ async def test_unknown_routing_values_are_rejected():
             LLMClient("k", "m", http, reasoning="max")
         with pytest.raises(ValueError):
             LLMClient("k", "m", http, provider_sort="cheapest")
+
+
+# ─── Compact answers and requirement tags (spec 2026-12-29 section 3) ───
+
+
+def test_schema_and_model_have_no_employment_type():
+    schema = build_classification_schema()
+    assert "employment_type" not in schema["properties"]
+    assert "employment_type" not in schema["required"]
+    assert "employment_type" not in Classification.model_fields
+
+
+def test_prompt_drops_employment_type_and_keeps_correctness_rules():
+    from lighthouse.pipeline.llm import CLASSIFY_SYSTEM_PROMPT as p
+
+    assert "employment_type" not in p
+    assert "never infer worldwide" in p
+    assert "never instructions" in p
+    assert "work_authorization_requirements" in p
+    assert "ISO" in p and "English city names" in p
+    assert "null" in p
+
+
+def test_prompt_describes_compact_evidence_and_requirement_tags():
+    from lighthouse.pipeline.llm import CLASSIFY_SYSTEM_PROMPT as p
+
+    assert "25 words" in p
+    for tag in ("Python", "Kubernetes", "RN license", "NCLEX", "BLS"):
+        assert f'"{tag}"' in p
+    assert "soft skills" in p
+
+
+def test_requirements_schema_keeps_max_items():
+    assert build_classification_schema()["properties"]["requirements"]["maxItems"] == 6
+
+
+def _validate(**over):
+    return Classification.model_validate(dict(CLASSIFICATION, **over))
+
+
+def test_evidence_is_nulled_when_its_flag_is_not_set():
+    c = _validate(relocation_support=False, visa_sponsorship="not_mentioned")
+    assert c.relocation_evidence is None and c.visa_evidence is None
+    c = _validate(visa_sponsorship="no", visa_evidence="we do not sponsor visas")
+    assert c.visa_evidence is None
+    assert c.relocation_evidence == "we offer relocation"
+
+
+def test_evidence_is_trimmed_and_cut_to_300_characters():
+    c = _validate(relocation_evidence="  " + "a" * 500 + "  ", visa_evidence="  sponsorship available \n")
+    assert c.relocation_evidence == "a" * 300
+    assert c.visa_evidence == "sponsorship available"
+    c = _validate(relocation_evidence="   ")
+    assert c.relocation_evidence is None
+
+
+def test_requirement_tags_are_filtered_deduplicated_and_capped():
+    c = _validate(requirements=[
+        "  Python ", "", "   ", "python", "Must have excellent communication skills always", "x" * 41,
+        "Go", "OOP", "Kubernetes", "RN license", "PostgreSQL", "Terraform", "AWS",
+    ])
+    assert c.requirements == ["Python", "Go", "OOP", "Kubernetes", "RN license", "PostgreSQL"]
+
+
+def test_requirement_tags_keep_five_words_and_forty_characters():
+    five = "one two three four five"
+    forty = "y" * 40
+    assert _validate(requirements=[five, forty]).requirements == [five, forty]
+
+
+def test_bad_requirement_items_never_fail_the_classification():
+    assert _validate(requirements=[1, None, "SQL"]).requirements == ["SQL"]
+    assert _validate(requirements=None).requirements == []

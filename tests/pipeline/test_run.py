@@ -37,13 +37,12 @@ class FakeSource:
 
 def relocation_cls(city="Berlin", country="DE") -> Classification:
     return Classification(relocation_support=True, visa_sponsorship="yes", titles=["Backend Engineer"],
-                          locations=[Loc(city=city, country=country)], work_mode="onsite",
-                          employment_type="full_time")
+                          locations=[Loc(city=city, country=country)], work_mode="onsite")
 
 
 def remote_cls() -> Classification:
     return Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Registered Nurse"],
-                          work_mode="remote", employment_type="full_time",
+                          work_mode="remote",
                           remote_scope=RemoteScope(type="worldwide"))
 
 
@@ -533,7 +532,7 @@ async def test_changed_job_nobody_wants_keeps_snapshot(engine, session, fixed_no
 async def test_remote_stated_only_in_description_passes_prefilter(engine, session, fixed_now, users):
     job = raw("p1", "Backend Engineer", "Paris, France", "This role is fully remote.")
     remote = Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Backend Engineer"],
-                            work_mode="remote", employment_type="full_time", remote_scope=RemoteScope(type="worldwide"))
+                            work_mode="remote", remote_scope=RemoteScope(type="worldwide"))
     llm = FakeLLM(script=[remote])
     report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [job])])], llm)
     assert llm.classified_titles == {"Backend Engineer"} and report.details["funnel"]["gate_passed"] == 1
@@ -680,8 +679,7 @@ async def test_unchanged_skipped_job_stays_skipped_for_new_user(engine, session,
 
 def no_support_cls() -> Classification:
     return Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Backend Engineer"],
-                          locations=[Loc(city="Berlin", country="DE")], work_mode="onsite",
-                          employment_type="full_time")
+                          locations=[Loc(city="Berlin", country="DE")], work_mode="onsite")
 
 
 async def test_visa_tag_added_later_is_merged_and_delivered(engine, session, fixed_now, users):
@@ -938,3 +936,10 @@ async def test_board_links_in_other_sources_become_discovered_boards(engine, ses
     await run_once(engine, session, [first], FakeLLM())
     assert {(b.ats, b.slug) for b in first.contexts[1].boards} == {
         ("lever", "Acme"), ("greenhouse", "kestrel"), ("lever", "n26")}
+
+
+def test_classification_values_leave_employment_type_null():
+    from lighthouse.pipeline import run_stages
+
+    values = run_stages._classification_values(relocation_cls())
+    assert "employment_type" in values and values["employment_type"] is None

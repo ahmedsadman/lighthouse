@@ -649,7 +649,7 @@ def _classification_values(cls: Classification) -> dict:
         "visa_sponsorship": cls.visa_sponsorship,
         "work_auth_requirements": [r.model_dump() for r in cls.work_authorization_requirements],
         "work_mode": cls.work_mode,
-        "employment_type": cls.employment_type,
+        "employment_type": None,  # no longer asked of the model (spec 2026-12-29 section 3)
         "remote_scope_type": scope.type if scope else None,
         "remote_scope_values": list(scope.values) if scope else None,
         "locations": [loc.model_dump() for loc in cls.locations],

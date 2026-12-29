@@ -34,7 +34,6 @@ def cls(*, reloc=False, visa="not_mentioned", auth=(), mode="onsite", scope=None
         "work_authorization_requirements": [{"scope": s, "value": v, "kind": k} for s, v, k in auth],
         "titles": ["Engineer"],
         "work_mode": mode,
-        "employment_type": "full_time",
     }
     if scope is not None:
         data["remote_scope"] = {"type": scope, "values": list(values)}
