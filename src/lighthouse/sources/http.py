@@ -2,7 +2,8 @@
 
 Every GET goes through `get_response`, which
 - waits for its turn on the host (`RateControl`: a minimum interval between request starts to the same host,
-  doubled on each HTTP 429 up to MAX_INTERVAL and decayed slowly back after successful responses),
+  doubled when a request's first attempt gets HTTP 429 (its retries do not compound it) up to MAX_INTERVAL
+  and decayed slowly back after successful responses),
 - holds one of the host's DEFAULT_PER_HOST concurrent slots while the request runs,
 - on HTTP 429 or 503 waits `Retry-After` (seconds or HTTP date, capped) or an exponential backoff with jitter,
   and retries up to MAX_RETRIES times before returning the error response.
@@ -115,11 +116,13 @@ class RateControl:
         if start > now:
             await self.sleep(start - now)
 
-    def observe(self, host: str, status: int) -> None:
-        """Slow the host down on 429; let it speed up again slowly on anything that is not a retry status."""
+    def observe(self, host: str, status: int, *, retry: bool = False) -> None:
+        """Slow the host down on a 429 to a request's first attempt (a retry's 429 reports the same overload, so
+        it does not slow down again); let it speed up again slowly on anything that is not a retry status."""
         pace = self._pace(host)
         if status == 429:
-            pace.interval = min(self.max_interval, pace.interval * SLOWDOWN)
+            if not retry:
+                pace.interval = min(self.max_interval, pace.interval * SLOWDOWN)
         elif status not in RETRY_STATUSES:
             pace.interval = max(pace.minimum, pace.interval * DECAY)
 
@@ -138,7 +141,7 @@ class RateControl:
             await self.wait_turn(host)
             async with host_limiter(host):
                 resp = await client.get(url, headers=headers)
-            self.observe(host, resp.status_code)
+            self.observe(host, resp.status_code, retry=attempt > 0)
             if resp.status_code not in RETRY_STATUSES or attempt >= self.retries:
                 return resp
             wait = self.retry_wait(resp, attempt)

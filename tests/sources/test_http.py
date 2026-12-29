@@ -166,6 +166,20 @@ async def test_slowed_host_paces_later_requests():
     assert 0.4 < t.sleeps[2] < 0.5  # decayed a little after the success
 
 
+async def test_retries_of_one_request_do_not_compound_the_slowdown():
+    t = FakeTime()
+    rc = rate(t)
+    with respx.mock() as mock:
+        route = mock.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "0"})] * 4)
+        async with make_client(rate=rc) as client:
+            resp = await get_response(client, HOST, URL)  # first try + 3 retries, all 429
+            assert resp.status_code == 429 and route.call_count == 4
+            assert rc.interval(HOST) == 2 * http.MIN_INTERVAL  # slowed once, not 2**4 times
+            route.side_effect = [httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(200)]
+            await get_response(client, HOST, URL)  # a new request's 429 slows down again, its success decays
+    assert rc.interval(HOST) == pytest.approx(4 * http.MIN_INTERVAL * http.DECAY)
+
+
 async def test_clients_without_explicit_rate_control_get_their_own():
     async with make_client() as a, make_client() as b:
         assert http.rate_control(a) is http.rate_control(a)
