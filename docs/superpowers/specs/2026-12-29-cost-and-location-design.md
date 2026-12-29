@@ -57,22 +57,32 @@ Owner's choice: **DeepSeek 1214, reasoning off, cheapest provider.**
   where MAJOR lists the countries in which the name belongs to a major city (population ≥ 500,000 from column 14,
   or feature code PPLC = national capital; empty when none). Manual aliases count as major. ~14k keys are major.
   Names used: the name, the ASCII name, and alternate names that are Latin-script, capitalised, not all-caps,
-  ≥ 4 characters and digit-free. Keys shorter than 3 characters, country names/aliases, region words and a small
-  deny list (remote, hybrid, onsite, office, home, anywhere, worldwide, global, flexible, multiple, various, …) are
-  dropped.
+  ≥ 4 characters and digit-free. Keys shorter than 3 characters, country names/aliases, region words, county and
+  area names that job locations use like cities (Kent, Essex, Surrey, Cornwall, East Bay, Thames Valley,
+  Limburg, …) and a small deny list (remote, hybrid, onsite, office, home, anywhere, worldwide, global, flexible,
+  multiple, various, valley, …) are dropped.
   ~122k names; ~11 MB in memory (the major map adds ~0.4 MB), ~0.2 s to load on first use. A few manual
-  aliases: "nyc", "bay area", "silicon valley" → US. README credits GeoNames.
+  aliases: "nyc", "bay area", "silicon valley", "new england" → US. README credits GeoNames.
 - Subdivisions: US states + DC, Canadian provinces/territories and Australian states/territories, by full name
   (whole words, case-insensitive) and by code only after a comma in the original text (", CA", ", NSW",
   uppercase). A code also counts as the ISO country with the same code, if any ("Berlin, DE" → {US, DE}), and an
   uppercase ISO 3166-1 alpha-2 country code after a comma counts as a hint too ("Paris, FR" → {FR}).
-- `geo.location_countries(text) -> frozenset[str]`, country first:
-  1. Country names/aliases found (`countries_in`) → those countries.
-  2. Else subdivision countries H and city countries C (union over every city name found; n-grams of up to 4
-     words, longest first, non-overlapping). If both: C ∩ H, or C ∪ H when that is empty. Else H or C.
-  3. Nothing found → empty set (unknown).
-  An ambiguous city counts as all its countries ("London" → {GB, CA}), so it is kept for a user targeting either.
+- `geo.location_countries(text) -> frozenset[str]`, by segment: the location is split on ";", "|", "/", "&",
+  " and ", " or " and newlines (Lever and Himalayas join several locations with "; "). Country names containing
+  "and" are kept whole first ("Bosnia and Herzegovina", "Trinidad & Tobago", "St. Kitts and Nevis"). Each segment
+  is resolved on its own; a segment that resolves to nothing and holds only workplace words ("Remote", "Hybrid",
+  "On-site") is skipped; any other unresolved segment makes the whole location unknown (empty → keep). The result
+  is the union of the segments ("San Francisco, CA; London, United Kingdom" → {US, GB}; "Remote, US/CA" →
+  {US, CA}). Per segment, country first:
+  1. Country names/aliases found (`countries_in`) → those countries, plus the countries of a code after a comma
+     that contradicts them ("Panama City, FL" → {PA, US}; "Lebanon, NH" → {LB, US}; "Austin, TX, USA" → {US}).
+  2. A segment that is only an uppercase code ("CA", "NZ") → that code's countries.
+  3. Else subdivision countries H and city countries C (union over every city name found; n-grams of up to 4
+     words, longest first, non-overlapping). If both: C ∩ H, or C ∪ H when that is empty; H alone → H.
+  4. Without H, only MAJOR cities count: their MAJOR countries ("London" → {GB}; "San Francisco" → {US}). A small
+     town alone ("Kent", "Limburg", "Colonia, Alemania") leaves the segment unknown (doubt → keep).
   Examples: "San Francisco, CA" → {US}; "Cambridge, MA" → {US}; "Berlin, DE" → {DE}; "Toronto, ON" → {CA}.
+  "New England" and "Port of Spain" are masked before looking for country names; "NZ" is an alias of New Zealand.
 - For long texts (descriptions), uncached: `geo.countries_named(text)` (the `countries_in` rules without its
   cache) and `geo.major_city_countries(text)`: the same longest-first n-gram scan, but a name starts only at a
   capitalised word and counts only through its MAJOR countries, so small towns named like words ("Reading",
@@ -96,7 +106,8 @@ Facts are computed once per candidate:
   cities it names (`major_city_countries`).
 
 The description is scanned once per candidate, and only when the location is known (an unknown one is kept
-anyway); regions and offsets are looked for in it only for remote jobs. ~1–1.5 ms per 7 KB description.
+anyway; a stored description is decompressed only then, and released again when the candidate is rejected or
+fails the gate); regions and offsets are looked for in it only for remote jobs. ~1–1.5 ms per 7 KB description.
 
 Per title-matched user, a candidate is kept when:
 - `countries` is empty (unknown → doubt → keep), except that a remote job naming a region in its title or
