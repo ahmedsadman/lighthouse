@@ -91,7 +91,8 @@ class RunContext:
         self.tokens_in += usage.tokens_in
         self.tokens_out += usage.tokens_out
         self.cost_usd += usage.cost_usd
-        self.llm_calls += 1
+        if usage.billed:  # details.llm.calls: responses that carried a usage object
+            self.llm_calls += 1
         self.tokens_reasoning += usage.tokens_reasoning
         self.tokens_cached += usage.tokens_cached
         if usage.provider is not None:

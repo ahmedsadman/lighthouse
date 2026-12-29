@@ -81,6 +81,7 @@ class LLMUsage:
     tokens_reasoning: int = 0  # part of tokens_out
     tokens_cached: int = 0  # part of tokens_in
     provider: str | None = None  # the OpenRouter provider that served the call
+    billed: bool = True  # the response carried a usage object (only those count as calls)
 
 
 @dataclass
@@ -376,8 +377,12 @@ def _detail_tokens(usage: dict, details_key: str, key: str) -> int:
 def _usage(body: dict) -> LLMUsage:
     provider = body.get("provider")
     provider = (provider.strip() or None) if isinstance(provider, str) else None
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        if usage is not None:
+            logger.warning("unparseable usage in OpenRouter response: %r", usage)
+        return LLMUsage(0, 0, 0.0, provider=provider, billed=False)
     try:
-        usage = body.get("usage") or {}
         return LLMUsage(
             int(usage.get("prompt_tokens") or 0),
             int(usage.get("completion_tokens") or 0),

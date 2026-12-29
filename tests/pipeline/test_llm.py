@@ -346,7 +346,7 @@ async def test_null_content_raises_job_error(client):
 async def test_non_dict_usage_gives_zero_usage(client):
     respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION), usage="oops"))
     _, usage = await client.classify(JOB)
-    assert usage == LLMUsage(0, 0, 0.0)
+    assert usage == LLMUsage(0, 0, 0.0, billed=False)  # not a usage object
 
 
 @respx.mock
@@ -574,3 +574,18 @@ def test_requirement_tags_keep_five_words_and_forty_characters():
 def test_bad_requirement_items_never_fail_the_classification():
     assert _validate(requirements=[1, None, "SQL"]).requirements == ["SQL"]
     assert _validate(requirements=None).requirements == []
+
+
+@respx.mock
+async def test_response_without_usage_is_not_billed(client):
+    body = {"choices": [{"message": {"content": json.dumps(CLASSIFICATION)}}]}
+    respx.post(URL).mock(return_value=httpx.Response(200, json=body))
+    _, usage = await client.classify(JOB)
+    assert usage == LLMUsage(0, 0, 0.0, billed=False)
+
+
+@respx.mock
+async def test_response_with_usage_is_billed(client):
+    respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    _, usage = await client.classify(JOB)
+    assert usage.billed
