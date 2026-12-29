@@ -53,15 +53,19 @@ Owner's choice: **DeepSeek 1214, reasoning off, cheapest provider.**
 
 ## 4. City and subdivision lookup (GeoNames)
 - `scripts/build_cities.py` turns GeoNames `cities15000` (cities with ≥ 15,000 people; CC BY 4.0) into
-  `src/lighthouse/matching/data/cities.tsv.gz`: one line per folded name, `name<TAB>CC[,CC...]`. Names used: the
-  name, the ASCII name, and alternate names that are Latin-script, capitalised, not all-caps, ≥ 4 characters and
-  digit-free. Keys shorter than 3 characters, country names/aliases, region words and a small deny list
-  (remote, hybrid, onsite, office, home, anywhere, worldwide, global, flexible, multiple, various, …) are dropped.
-  ~122k names; ~11 MB in memory, loaded on first use. A few manual aliases: "nyc", "bay area", "silicon valley"
-  → US. README credits GeoNames.
+  `src/lighthouse/matching/data/cities.tsv.gz`: one line per folded name, `name<TAB>CC[,CC...]<TAB>MAJOR[,...]`,
+  where MAJOR lists the countries in which the name belongs to a major city (population ≥ 500,000 from column 14,
+  or feature code PPLC = national capital; empty when none). Manual aliases count as major. ~14k keys are major.
+  Names used: the name, the ASCII name, and alternate names that are Latin-script, capitalised, not all-caps,
+  ≥ 4 characters and digit-free. Keys shorter than 3 characters, country names/aliases, region words and a small
+  deny list (remote, hybrid, onsite, office, home, anywhere, worldwide, global, flexible, multiple, various, …) are
+  dropped.
+  ~122k names; ~11 MB in memory (the major map adds ~0.4 MB), ~0.2 s to load on first use. A few manual
+  aliases: "nyc", "bay area", "silicon valley" → US. README credits GeoNames.
 - Subdivisions: US states + DC, Canadian provinces/territories and Australian states/territories, by full name
   (whole words, case-insensitive) and by code only after a comma in the original text (", CA", ", NSW",
-  uppercase). A code also counts as the ISO country with the same code, if any ("Berlin, DE" → {US, DE}).
+  uppercase). A code also counts as the ISO country with the same code, if any ("Berlin, DE" → {US, DE}), and an
+  uppercase ISO 3166-1 alpha-2 country code after a comma counts as a hint too ("Paris, FR" → {FR}).
 - `geo.location_countries(text) -> frozenset[str]`, country first:
   1. Country names/aliases found (`countries_in`) → those countries.
   2. Else subdivision countries H and city countries C (union over every city name found; n-grams of up to 4
@@ -69,6 +73,10 @@ Owner's choice: **DeepSeek 1214, reasoning off, cheapest provider.**
   3. Nothing found → empty set (unknown).
   An ambiguous city counts as all its countries ("London" → {GB, CA}), so it is kept for a user targeting either.
   Examples: "San Francisco, CA" → {US}; "Cambridge, MA" → {US}; "Berlin, DE" → {DE}; "Toronto, ON" → {CA}.
+- For long texts (descriptions), uncached: `geo.countries_named(text)` (the `countries_in` rules without its
+  cache) and `geo.major_city_countries(text)`: the same longest-first n-gram scan, but a name starts only at a
+  capitalised word and counts only through its MAJOR countries, so small towns named like words ("Reading",
+  "Bath", "Nice") never count.
 
 ## 5. Location pre-filter (before the keyword gate and the LLM)
 Facts are computed once per candidate:
@@ -77,17 +85,27 @@ Facts are computed once per candidate:
 - `worldwide`: title or location contains worldwide / anywhere / global(ly) / international / "any location"; or
   the description contains a remote-scope phrase: "work from anywhere", "anywhere in the world", "remote
   worldwide|globally|anywhere", "worldwide|globally remote", "fully distributed", "location independent",
-  "regardless of (your) location", "from any country|location", "(in|from) any time zone";
+  "regardless of (your) location", "from any country|location", "(in|from) any time zone", "wherever you are",
+  "wherever they are", "wherever you live", "wherever you're based", "from wherever", "hire (from) anywhere".
+  "global leader", "fully remote", "100% remote" or "globally distributed team" alone do not count;
 - `regions`: region names (Europe, EU, EEA, Schengen, EMEA, Americas, North America, LATAM/Latin America/South
   America, APAC/Asia-Pacific, Asia, Middle East/MENA, Africa, Oceania/ANZ) in the title or location, or in the
   same sentence as "remote" in the description;
-- `utc_offset`: an explicit UTC/GMT offset ("UTC+2", "GMT-5") in the title/location or a remote sentence.
+- `utc_offset`: an explicit UTC/GMT offset ("UTC+2", "GMT-5") in the title/location or a remote sentence;
+- `mentioned` (onsite and remote): countries the description names (`countries_named`) ∪ countries of the major
+  cities it names (`major_city_countries`).
+
+The description is scanned once per candidate, and only when the location is known (an unknown one is kept
+anyway); regions and offsets are looked for in it only for remote jobs. ~1–1.5 ms per 7 KB description.
 
 Per title-matched user, a candidate is kept when:
-- `countries` is empty (unknown → doubt → keep); or
-- onsite/hybrid (not `looks_remote`): `countries` contains a target country, or a target city is named;
-- remote: `countries` contains a target country or the residence country, or a target city is named, or
-  `worldwide`, or `regions` overlaps the regions of the residence or a target country, or `utc_offset`.
+- `countries` is empty (unknown → doubt → keep), except that a remote job naming a region in its title or
+  location counts as having a known location ("Remote (EMEA)" is not kept for a user residing in BD and targeting
+  only JP); regions found only in the description never make a location known; or
+- `countries` or `mentioned` contains a target country (the residence does not count for `mentioned`), or a target
+  city is named in the location or anywhere in the description; or
+- remote: `countries` contains the residence country, or `worldwide`, or `regions` overlaps the regions of the
+  residence or a target country, or `utc_offset`, or the residence is unknown (cannot exclude).
 
 A job kept for no user stays pending (unchanged behaviour), so a later user it fits can still get it.
 
