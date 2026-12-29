@@ -520,6 +520,9 @@ def test_keep_remote_target_city_named():
     ("Dhaka, Bangladesh", DE_ONLY, False),  # residence does not count for onsite jobs
     ("Remote (EMEA)", BD_DE, True),  # no country named: unknown
     ("Berlin, Germany", DE_ONLY, True),
+    ("San Francisco, CA; London, United Kingdom", GB_ONLY, True),  # every segment counts
+    ("Kent", GB_ONLY, True),  # a small town alone is unknown
+    ("Kent", US_ONLY, True),
 ])
 def test_keep_onsite(location, user, kept):
     assert location_keep(facts(location=location, looks_remote=False), user) is kept

@@ -58,10 +58,18 @@ DENY = frozenset({
     "metro", "greater", "region", "regional", "state", "county", "province", "country", "north", "south",
     "east", "west", "central", "downtown", "based", "flex", "home office", "work from home", "wfh",
     "united", "states", "kingdom", "national", "local", "time", "zone", "timezone", "from", "center",
-    "centre", "hub",
+    "centre", "hub", "valley",
 })
 
-MANUAL_ALIASES = {"nyc": "US", "bay area": "US", "silicon valley": "US"}
+# Counties and areas that job locations name like cities, but where a same-named city elsewhere would decide the
+# country ("Surrey" is a large city in Canada, "Kent" a town in the US): never a city here.
+AREA_WORDS = frozenset({
+    "kent", "essex", "surrey", "sussex", "east sussex", "west sussex", "cornwall", "devon", "yorkshire",
+    "lancashire", "hampshire", "berkshire", "middlesex", "hertfordshire", "oxfordshire", "cambridgeshire",
+    "east bay", "thames valley", "highlands", "scottish highlands", "limburg",
+})
+
+MANUAL_ALIASES = {"nyc": "US", "bay area": "US", "silicon valley": "US", "new england": "US"}
 
 
 def key_of(name: str) -> str:
@@ -81,7 +89,7 @@ def is_good_alternate(name: str) -> bool:
 
 def dropped_keys() -> frozenset[str]:
     countries = {key_of(n) for code in geo.country_list() for n in geo.country_names(code["code"])}
-    return frozenset(countries | REGION_WORDS | DENY)
+    return frozenset(countries | REGION_WORDS | AREA_WORDS | DENY)
 
 
 def is_major(cols: list[str]) -> bool:

@@ -104,7 +104,9 @@ def _trie(names) -> str:
 # Names that also denote places inside other countries (US states, "Latin America"): never used to reject.
 _AMBIGUOUS_NAMES = frozenset({"georgia", "jersey", "america"})
 # Sub-national places containing a country name, masked before looking for countries.
-_MASKED_PLACES = re.compile(r"(?<!\w)(?:new mexico|new south wales|jersey city|new jersey)(?!\w)")
+_MASKED_PLACES = re.compile(
+    r"(?<!\w)(?:new mexico|new south wales|jersey city|new jersey|new england|port of spain)(?!\w)"
+)
 # All-caps short aliases (US, UK, USA, UAE, ...) are matched case-sensitively so "us" the pronoun never counts.
 _CODE_ALIAS = re.compile(r"^[A-Z]{2,3}$")
 
@@ -266,35 +268,40 @@ def _code_countries(code: str) -> frozenset[str]:
     return found or frozenset()
 
 
-def _subdivision_hints(text: str) -> tuple[set[str], str]:
-    """Countries hinted by subdivision names and by subdivision/country codes after a comma, and the text with
-    the matched codes blanked out."""
+def _subdivision_hints(text: str) -> tuple[set[str], set[str], str]:
+    """Countries hinted by subdivision names, countries hinted by subdivision/country codes after a comma, and the
+    text with the matched codes blanked out."""
     name_re, names, _ = _subdivisions()
-    hints = {cc for m in name_re.finditer(fold(text)) for cc in names[m.group(0)]}
+    name_hints = {cc for m in name_re.finditer(fold(text)) for cc in names[m.group(0)]}
+    code_hints: set[str] = set()
     matches = ((m.span(1), _code_countries(m.group(1))) for m in _SUBDIVISION_CODE.finditer(text))
     found = [(span, ccs) for span, ccs in matches if ccs]
     for (start, end), ccs in reversed(found):
-        hints |= ccs
+        code_hints |= ccs
         text = text[:start] + " " + text[end:]
-    return hints, text
+    return name_hints, code_hints, text
 
 
-def _city_countries(text: str) -> set[str]:
-    """Union of the countries of every city named: word n-grams up to 4 long, longest first, non-overlapping."""
-    index = _city_index()
+def _city_countries(text: str) -> tuple[set[str], set[str]]:
+    """Countries of every city named, and of the major cities among them: word n-grams up to 4 long, longest
+    first, non-overlapping."""
+    index, major = _city_data()
     words = fold_words(text).split()
     found: set[str] = set()
+    found_major: set[str] = set()
     i = 0
     while i < len(words):
         for n in range(min(_MAX_CITY_WORDS, len(words) - i), 0, -1):
-            ccs = index.get(" ".join(words[i : i + n]))
+            key = " ".join(words[i : i + n])
+            ccs = index.get(key)
             if ccs is not None:
                 found |= ccs
+                found_major |= major.get(key, frozenset())
                 i += n
                 break
         else:
             i += 1
-    return found
+    return found, found_major
 
 
 _WORD = re.compile(r"\w+")
@@ -333,24 +340,82 @@ def major_city_countries(text: str | None) -> frozenset[str]:
     return frozenset(found)
 
 
+# Segment separators of a multi-location string ("San Francisco, CA; London, UK", "Remote, US/CA").
+_SEGMENT_SEP = re.compile(r"[;|/\n&]|\s(?:and|or)\s", re.IGNORECASE)
+# Words of a segment that names no place ("Remote", "Hybrid", "On-site"): such a segment is skipped.
+_WORKPLACE_WORDS = frozenset({
+    "remote", "hybrid", "onsite", "on", "site", "office", "in", "person", "home", "based", "work", "from", "wfh",
+    "fully", "first", "friendly", "flexible", "only", "telecommute", "virtual", "100", "hq", "headquarters", "the",
+})
+_BARE_CODE = re.compile(r"^\W*([A-Z]{2,3})\W*$")
+_AND_MARK = "\x00"  # stands for "and" inside a protected country name while splitting
+
+
+@lru_cache(maxsize=1)
+def _and_names() -> list[tuple[re.Pattern[str], str]]:
+    """(pattern, canonical name) for country names containing "and", so "Trinidad & Tobago" or "St. Kitts and
+    Nevis" are never split into segments; the canonical name has the "and" marked."""
+    found = []
+    for code, entry in _countries().items():
+        for name in (entry["name"], *entry["aliases"]):
+            parts = re.split(r"\s+and\s+", name)
+            if len(parts) < 2:
+                continue
+            words = [[r"(?:saint|st\.?)" if w.lower() == "saint" else re.escape(w) for w in p.split()]
+                     for p in parts]
+            body = r"\s*(?:\band\b|&)\s*".join(r"\s+".join(w) for w in words)
+            found.append((re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE), f" {_AND_MARK} ".join(parts)))
+    return found
+
+
+def _protect_and_names(text: str) -> str:
+    if "&" not in text and not re.search(r"\band\b", text, re.IGNORECASE):
+        return text
+    for pattern, canonical in _and_names():
+        text = pattern.sub(canonical, text)
+    return text
+
+
+def _segment_countries(segment: str) -> frozenset[str]:
+    """`location_countries` of one segment (one place)."""
+    names = countries_in(segment)
+    name_hints, code_hints, rest = _subdivision_hints(segment)
+    if names:
+        # a code that contradicts the country name is a second reading ("Panama City, FL" -> {PA, US})
+        return frozenset(names | code_hints) if code_hints and not code_hints & names else names
+    if (bare := _BARE_CODE.match(segment)) and (ccs := _code_countries(bare.group(1))):
+        return ccs
+    hints = name_hints | code_hints
+    cities, major = _city_countries(rest)
+    if hints:
+        return frozenset(cities & hints or cities | hints) if cities else frozenset(hints)
+    return frozenset(major)  # a minor town alone ("Kent", "Limburg") does not decide the country
+
+
 @lru_cache(maxsize=65536)
 def location_countries(text: str | None) -> frozenset[str]:
     """ISO-2 codes a free-text job location points to; empty when unknown.
 
-    Country names win. Otherwise subdivision hints H (US states, Canadian provinces, Australian states, and
-    ISO country codes after a comma) and city countries C: C & H when both are found (C | H if they don't
-    overlap), else whichever was found.
-    An ambiguous city counts as all its countries ("London" -> {GB, CA}).
+    The location is split into segments (";", "|", "/", "&", "and", "or", newlines; country names containing
+    "and" are kept whole); segments of workplace words only ("Remote", "Hybrid") are skipped, and the result is
+    the union of the segments' countries, or empty when any segment is unknown. In a segment, country names win
+    (plus a contradicting code after a comma: "Panama City, FL" -> {PA, US}). Otherwise subdivision hints H (US
+    states, Canadian provinces, Australian states, codes after a comma) and city countries C: C & H when both are
+    found (C | H if they don't overlap), else H; without hints, only major cities count ("London" -> {GB}), so
+    a small town alone ("Kent") leaves the segment unknown.
     """
     if not text or not text.strip():
         return frozenset()
-    if countries := countries_in(text):
-        return countries
-    hints, rest = _subdivision_hints(text)
-    cities = _city_countries(rest)
-    if hints and cities:
-        return frozenset(cities & hints or cities | hints)
-    return frozenset(hints or cities)
+    found: set[str] = set()
+    for segment in _SEGMENT_SEP.split(_protect_and_names(text)):
+        segment = segment.replace(_AND_MARK, "and")
+        countries = _segment_countries(segment)
+        if not countries:
+            if all(w in _WORKPLACE_WORDS for w in fold_words(segment).split()):
+                continue  # names no place
+            return frozenset()
+        found |= countries
+    return frozenset(found)
 
 
 def utc_offset_hours(tz: str | None, at: datetime) -> float | None:

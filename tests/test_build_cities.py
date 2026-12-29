@@ -120,3 +120,8 @@ def test_major_cities_marked_by_population_or_capital(tmp_path):
     assert major["reading"] == ""
     assert major["berlin"] == ""
     assert major["nyc"] == "US"  # manual aliases count as major
+
+
+def test_county_and_area_names_are_not_cities(tmp_path):
+    assert "surrey" in bc.dropped_keys() and "kent" in bc.dropped_keys()
+    assert bc.MANUAL_ALIASES["new england"] == "US"

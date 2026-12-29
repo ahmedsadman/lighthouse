@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from lighthouse.matching import geo
 
 AT = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
@@ -96,7 +98,7 @@ def test_location_countries_required_examples():
     assert lc("Cambridge, MA") == {"US"}
     assert lc("Berlin, DE") == {"DE"}
     assert lc("Toronto, ON") == {"CA"}
-    assert lc("London") == {"GB", "CA"}
+    assert lc("London") == {"GB"}  # only major cities count without a hint; London, Ontario is not one
     assert lc("Remote") == set()
     assert lc("Remote - Germany") == {"DE"}
     assert lc("München") == {"DE"}
@@ -202,3 +204,70 @@ def test_countries_named_is_uncached_countries_in():
 def test_fold_ascii_fast_path_matches_unicode_path():
     assert geo.fold("  Hello World ") == "hello world"
     assert geo.fold("München ZÜRICH") == "munchen zurich"
+
+
+@pytest.mark.parametrize("text, countries", [
+    ("San Francisco, CA; London, United Kingdom", {"US", "GB"}),
+    ("Toronto, Canada; Austin, TX", {"CA", "US"}),
+    ("Remote, US/CA", {"US", "CA"}),
+    ("Remote - Australia & NZ", {"AU", "NZ"}),
+    ("London | Berlin", {"GB", "DE"}),
+    ("Berlin or Paris, France", {"DE", "FR"}),
+    ("London, UK and Remote", {"GB"}),  # a segment of workplace words only is skipped
+    ("Hybrid / Berlin", {"DE"}),
+    ("Berlin\nMunich", {"DE"}),
+])
+def test_location_segments_are_unioned(text, countries):
+    assert geo.location_countries(text) == countries
+
+
+@pytest.mark.parametrize("text", ["Berlin; Multiple Locations", "London or Anywhere", "Paris, France / Kent"])
+def test_an_unknown_segment_makes_the_location_unknown(text):
+    assert geo.location_countries(text) == set()
+
+
+@pytest.mark.parametrize("text, countries", [
+    ("Bosnia and Herzegovina", {"BA"}),
+    ("Sarajevo, Bosnia & Herzegovina", {"BA"}),
+    ("Trinidad and Tobago", {"TT"}),
+    ("Port of Spain, Trinidad & Tobago", {"TT"}),
+    ("Antigua and Barbuda", {"AG"}),
+    ("St. Kitts and Nevis", {"KN"}),
+    ("Saint Kitts & Nevis", {"KN"}),
+    ("Heard Island and McDonald Islands", {"HM"}),
+    ("Trinidad and Tobago; Berlin", {"TT", "DE"}),
+])
+def test_country_names_with_and_are_not_split(text, countries):
+    assert geo.location_countries(text) == countries
+
+
+def test_contradicting_subdivision_code_is_unioned_with_the_country_name():
+    assert geo.location_countries("Panama City, FL") == {"PA", "US"}
+    assert geo.location_countries("Lebanon, NH") == {"LB", "US"}
+    assert geo.location_countries("Berlin, Germany, DE") == {"DE"}  # consistent code: country only
+    assert geo.location_countries("Austin, TX, USA") == {"US"}
+
+
+def test_new_england_and_nz():
+    assert geo.location_countries("Boston, MA / New England") == {"US"}
+    assert geo.location_countries("NZ") == {"NZ"}
+    assert geo.location_countries("Auckland, NZ") == {"NZ"}
+
+
+@pytest.mark.parametrize("text", [
+    "Kent", "Essex", "Surrey", "Cornwall", "East Bay", "Thames Valley", "Scottish Highlands", "Baden-Württemberg",
+    "Limburg", "Colonia, Alemania", "Cambridge", "Zurich",
+])
+def test_minor_city_alone_is_unknown(text):
+    assert geo.location_countries(text) == set()
+
+
+def test_major_or_hinted_cities_still_resolve():
+    lc = geo.location_countries
+    assert lc("San Francisco") == {"US"}
+    assert "BD" in lc("Hybrid - Dhaka")
+    assert lc("Austin, Texas") == {"US"}
+    assert "GB" in lc("London")
+    assert lc("München") == {"DE"}
+    assert lc("Cambridge, MA") == {"US"}
+    assert lc("Surrey, BC") == {"CA"}
