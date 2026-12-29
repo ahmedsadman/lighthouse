@@ -225,6 +225,27 @@ test("expanded run shows the company boards outcome", async () => {
   expect(failed.getByText(/dataset error: HTTP 503 · 0 discovered/)).toBeInTheDocument();
 });
 
+test("expanded run shows the LLM breakdown; older runs without it show nothing extra", async () => {
+  setup({
+    runs: () => [
+      run({ id: 10, details: { funnel: { fetched: 5 }, llm: { calls: 1203, tokens_reasoning: 0, tokens_cached: 0, providers: { PrimaLabs: 13, Baidu: 1190 } } } }),
+      run({ id: 11, details: { funnel: { fetched: 5 } } }),
+      run({ id: 12, details: { llm: { calls: 0, tokens_reasoning: 0, tokens_cached: 0, providers: {} } } }),
+    ],
+  });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand run 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand run 11" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand run 12" }));
+  const [withLlm, old, none] = Array.from(document.querySelectorAll("tr.detail")) as HTMLElement[];
+  expect(within(withLlm).getByText("LLM:").closest("p")).toHaveTextContent(
+    "LLM: 1,203 calls · 0 reasoning · 0 cached tokens · Baidu 1,190, PrimaLabs 13",
+  );
+  expect(within(old).queryByText("LLM:")).toBeNull();
+  expect(within(none).getByText("LLM:").closest("p")).toHaveTextContent(/^LLM: 0 calls · 0 reasoning · 0 cached tokens$/);
+  expect(within(none).queryByText("No details recorded for this run.")).toBeNull();
+});
+
 test("run without details expands gracefully", async () => {
   setup({ runs: () => [run({ details: null })] });
   await openRuns();

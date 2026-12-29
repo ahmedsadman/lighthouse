@@ -18,10 +18,17 @@ interface RunBoards {
   dataset_error?: string;
   discovered?: number;
 }
+interface RunLlm {
+  calls: number;
+  tokens_reasoning: number;
+  tokens_cached: number;
+  providers: Record<string, number>;
+}
 interface RunDetails {
   funnel?: Record<string, number>;
   sources?: Record<string, SourceStats>;
   boards?: RunBoards;
+  llm?: RunLlm;
 }
 export interface Run {
   id: number;
@@ -95,6 +102,15 @@ function boardsOutcome(b: RunBoards): string {
   return [dataset, `${num(b.discovered ?? 0)} discovered`].filter(Boolean).join(" · ");
 }
 
+function llmOutcome(l: RunLlm): string {
+  const providers = Object.entries(l.providers ?? {})
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([name, calls]) => `${name} ${num(calls)}`)
+    .join(", ");
+  const totals = `${num(l.calls)} calls · ${num(l.tokens_reasoning)} reasoning · ${num(l.tokens_cached)} cached tokens`;
+  return providers ? `${totals} · ${providers}` : totals;
+}
+
 function BoardsCard({ boards }: { boards: BoardStats | undefined }) {
   const changed = boards?.dataset_changed_at ? `dataset changed ${formatDay(boards.dataset_changed_at)}` : "dataset not imported yet";
   return (
@@ -124,7 +140,8 @@ function RunDetail({ run }: { run: Run }) {
   const funnel = run.details?.funnel;
   const sources = Object.entries(run.details?.sources ?? {});
   const boards = run.details?.boards;
-  if (!funnel && sources.length === 0 && !boards) {
+  const llm = run.details?.llm;
+  if (!funnel && sources.length === 0 && !boards && !llm) {
     return (
       <tr class="detail">
         <td colSpan={9} class="muted">
@@ -140,6 +157,11 @@ function RunDetail({ run }: { run: Run }) {
         {boards && (
           <p class="boards-line">
             <b>Company boards:</b> {boardsOutcome(boards)}
+          </p>
+        )}
+        {llm && (
+          <p class="boards-line">
+            <b>LLM:</b> {llmOutcome(llm)}
           </p>
         )}
         {stages.length > 0 && (
