@@ -202,7 +202,8 @@ async def fetch_boards(
     Larger values use that many workers feeding a queue of the same size; workers stall while it is full, so
     memory stays bounded by the pool size, not the number of boards.
 
-    A failing board never raises: it yields an incomplete batch carrying the error.
+    A failing board never raises: it yields an incomplete batch carrying the error. Any other error (e.g. from the
+    board list itself) ends the stream and is raised, in the pool after the boards already handed out arrive.
     """
     boards = (b for b in ctx.boards if b.ats == ats)
 
@@ -220,11 +221,20 @@ async def fetch_boards(
         return
 
     queue: asyncio.Queue[FetchBatch | None] = asyncio.Queue(maxsize=workers)
+    errors: list[Exception] = []
 
     async def worker() -> None:
-        for board in boards:  # shared generator: each worker takes the next board
-            await queue.put(await guarded(board))
-        await queue.put(None)  # this worker is done
+        try:
+            for board in boards:  # shared generator: each worker takes the next board
+                await queue.put(await guarded(board))
+        except Exception as exc:  # not a board fetch (`guarded` catches those): e.g. the board list itself broke
+            log.warning("%s board worker failed: %r", ats, exc)
+            errors.append(exc)
+        finally:
+            # This worker is done, whatever happened, so the consumer never waits forever. Skipped when the
+            # consumer cancelled us: it no longer reads the queue, and a put on a full queue would never return.
+            if not asyncio.current_task().cancelling():
+                await queue.put(None)
 
     tasks = [asyncio.create_task(worker()) for _ in range(workers)]
     try:
@@ -235,6 +245,8 @@ async def fetch_boards(
                 running -= 1
             else:
                 yield batch
+        if errors:  # boards already handed out were delivered above; now surface it like the sequential path
+            raise errors[0]
     finally:
         for t in tasks:
             t.cancel()

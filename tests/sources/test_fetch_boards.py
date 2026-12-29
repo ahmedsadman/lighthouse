@@ -101,3 +101,28 @@ async def test_non_positive_concurrency_falls_back_to_sequential():
     fetch = InstrumentedFetch()
     [b async for b in fetch_boards(ctx_for(boards_(5), 0), "greenhouse", fetch)]
     assert fetch.max_in_flight == 1
+
+
+class PoisonBoard:
+    """A board-list entry that blows up when the board generator inspects it (outside `guarded`)."""
+
+    @property
+    def ats(self) -> str:
+        raise RuntimeError("corrupt board list")
+
+
+@pytest.mark.parametrize("concurrency", [1, 2, 4])
+async def test_error_in_the_board_list_ends_the_stream_and_surfaces(concurrency):
+    boards = [*boards_(3), PoisonBoard(), *[BoardRef(i, "greenhouse", f"b{i}") for i in range(4, 7)]]
+    seen: list[int] = []
+
+    async def consume() -> None:
+        async for batch in fetch_boards(ctx_for(boards, concurrency), "greenhouse", InstrumentedFetch()):
+            seen.append(batch.board_id)
+
+    tasks_before = len(asyncio.all_tasks())
+    with pytest.raises(RuntimeError, match="corrupt board list"):
+        await asyncio.wait_for(consume(), timeout=1.0)  # never hangs waiting for a worker's end-of-work signal
+    assert sorted(seen) == [1, 2, 3]  # boards handed out before the error are still delivered
+    await asyncio.sleep(0)
+    assert len(asyncio.all_tasks()) == tasks_before
