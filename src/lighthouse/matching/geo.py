@@ -1,5 +1,6 @@
-"""Geo reference data: country names/aliases, region tags, timezone offsets."""
+"""Geo reference data: country names/aliases, region tags, timezone offsets, cities and subdivisions."""
 
+import gzip
 import json
 import re
 import unicodedata
@@ -133,8 +134,13 @@ _CITY_GROUPS = (
 _CITY_CANON = {name: group[0] for group in _CITY_GROUPS for name in group}
 
 
+def fold_words(text: str) -> str:
+    """`fold`, then runs of non-word characters collapsed to one space ("St. Louis" -> "st louis")."""
+    return " ".join(re.sub(r"[^\w]+", " ", fold(text)).split())
+
+
 def _city_key(name: str) -> str:
-    key = " ".join(re.sub(r"[^\w]+", " ", fold(name)).split())
+    key = fold_words(name)
     return _CITY_CANON.get(key, key)
 
 
@@ -155,6 +161,101 @@ def same_city(a: str, b: str) -> bool:
         return True
     ta, tb = set(ka.split()), set(kb.split())
     return ta <= tb or tb <= ta
+
+
+_CITIES = Path(__file__).parent / "data" / "cities.tsv.gz"
+_SUBDIVISIONS = Path(__file__).parent / "data" / "subdivisions.json"
+_MAX_CITY_WORDS = 4
+# A subdivision code counts only uppercase and right after a comma in the original text (", CA", ", NSW").
+_SUBDIVISION_CODE = re.compile(r",\s*([A-Z]{2,3})(?!\w)")
+
+
+@lru_cache(maxsize=1)
+def _city_index() -> dict[str, frozenset[str]]:
+    """Folded city name -> countries (GeoNames cities15000, built by scripts/build_cities.py). Loaded on first
+    use; each distinct country set is one shared frozenset."""
+    shared: dict[str, frozenset[str]] = {}
+    index: dict[str, frozenset[str]] = {}
+    with gzip.open(_CITIES, "rt", encoding="utf-8") as f:
+        for line in f:
+            key, _, ccs = line.rstrip("\n").partition("\t")
+            value = shared.get(ccs)
+            if value is None:
+                value = shared[ccs] = frozenset(ccs.split(","))
+            index[key] = value
+    return index
+
+
+@lru_cache(maxsize=1)
+def _subdivisions() -> tuple[re.Pattern[str], dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """(full-name pattern, folded full name -> countries, code -> countries). A full name that is also a
+    country name ("Georgia") counts as that country too; so does a code that is an ISO country code ("DE")."""
+    names: dict[str, set[str]] = {}
+    codes: dict[str, set[str]] = {}
+    for country, entries in json.loads(_SUBDIVISIONS.read_text(encoding="utf-8")).items():
+        for code, full_names in entries.items():
+            codes.setdefault(code, {country}).add(country)
+            for name in full_names:
+                names.setdefault(fold(name), {country}).add(country)
+    for name, ccs in names.items():
+        if (also := find_country(name)) is not None:
+            ccs.add(also)
+    for code, ccs in codes.items():
+        if is_country(code):
+            ccs.add(code)
+    return (
+        name_pattern(list(names)),
+        {k: frozenset(v) for k, v in names.items()},
+        {k: frozenset(v) for k, v in codes.items()},
+    )
+
+
+def _subdivision_hints(text: str) -> tuple[set[str], str]:
+    """Countries hinted by subdivision names/codes, and the text with the matched codes blanked out."""
+    name_re, names, codes = _subdivisions()
+    hints = {cc for m in name_re.finditer(fold(text)) for cc in names[m.group(0)]}
+    spans = [m.span(1) for m in _SUBDIVISION_CODE.finditer(text) if m.group(1) in codes]
+    for start, end in reversed(spans):
+        hints |= codes[text[start:end]]
+        text = text[:start] + " " + text[end:]
+    return hints, text
+
+
+def _city_countries(text: str) -> set[str]:
+    """Union of the countries of every city named: word n-grams up to 4 long, longest first, non-overlapping."""
+    index = _city_index()
+    words = fold_words(text).split()
+    found: set[str] = set()
+    i = 0
+    while i < len(words):
+        for n in range(min(_MAX_CITY_WORDS, len(words) - i), 0, -1):
+            ccs = index.get(" ".join(words[i : i + n]))
+            if ccs is not None:
+                found |= ccs
+                i += n
+                break
+        else:
+            i += 1
+    return found
+
+
+@lru_cache(maxsize=65536)
+def location_countries(text: str | None) -> frozenset[str]:
+    """ISO-2 codes a free-text job location points to; empty when unknown.
+
+    Country names win. Otherwise subdivision hints H (US states, Canadian provinces, Australian states) and
+    city countries C: C & H when both are found (C | H if they don't overlap), else whichever was found.
+    An ambiguous city counts as all its countries ("London" -> {GB, CA}).
+    """
+    if not text or not text.strip():
+        return frozenset()
+    if countries := countries_in(text):
+        return countries
+    hints, rest = _subdivision_hints(text)
+    cities = _city_countries(rest)
+    if hints and cities:
+        return frozenset(cities & hints or cities | hints)
+    return frozenset(hints or cities)
 
 
 def utc_offset_hours(tz: str | None, at: datetime) -> float | None:

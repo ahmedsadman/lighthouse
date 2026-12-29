@@ -88,3 +88,79 @@ def test_same_city():
     assert geo.same_city("MUNCHEN", "Munich")
     assert not geo.same_city("Hamburg", "Berlin")
     assert set(geo.city_variants("Munich")) >= {"munich", "munchen", "muenchen"}
+
+
+def test_location_countries_required_examples():
+    lc = geo.location_countries
+    assert lc("San Francisco, CA") == {"US"}
+    assert lc("Cambridge, MA") == {"US"}
+    assert lc("Berlin, DE") == {"DE"}
+    assert lc("Toronto, ON") == {"CA"}
+    assert lc("London") == {"GB", "CA"}
+    assert lc("Remote") == set()
+    assert lc("Remote - Germany") == {"DE"}
+    assert lc("München") == {"DE"}
+    assert lc("Austin, Texas") == {"US"}
+    assert lc("Sydney, NSW") == {"AU"}
+    assert lc("") == set()
+    assert lc(None) == set()
+    assert "BD" in lc("Hybrid - Dhaka")
+    assert lc("NYC") == {"US"}
+    assert lc("Multiple Locations") == set()
+
+
+def test_location_countries_returns_frozenset():
+    assert isinstance(geo.location_countries("London"), frozenset)
+    assert isinstance(geo.location_countries(None), frozenset)
+
+
+def test_location_countries_country_wins():
+    assert geo.location_countries("London, UK") == {"GB"}
+    assert geo.location_countries("Toronto, Canada or Remote US") == {"CA", "US"}
+
+
+def test_subdivision_codes_only_uppercase_after_comma():
+    assert geo.location_countries("Remote, NSW") == {"AU"}
+    assert geo.location_countries("Remote, nsw") == set()
+    assert geo.location_countries("Remote NSW") == set()
+    assert geo.location_countries("Remote (ON)") == set()
+    # A code that is also an ISO country counts as both.
+    assert geo.location_countries("Remote, DE") == {"US", "DE"}
+    assert geo.location_countries("Remote, TX 78701") == {"US"}
+
+
+def test_subdivision_full_names():
+    assert "CA" in geo.location_countries("Ontario")
+    assert geo.location_countries("remote - québec") == {"CA"}
+    assert geo.location_countries("New South Wales") == {"AU"}
+    assert geo.location_countries("Newark, New Jersey") == {"US"}
+    assert geo.location_countries("Albuquerque, New Mexico") == {"US"}
+    assert geo.location_countries("Perth, WA") == {"AU"}
+
+
+def test_georgia_state_and_country():
+    assert geo.location_countries("Atlanta, Georgia") == {"US"}
+    assert geo.location_countries("Tbilisi, Georgia") == {"GE"}
+    assert geo.location_countries("Georgia") == {"US", "GE"}
+
+
+def test_city_ngrams_longest_first():
+    assert geo.location_countries("Hybrid - New York") == {"US"}
+    assert geo.location_countries("Frankfurt am Main") == {"DE"}
+    assert geo.location_countries("Bay Area") == {"US"}
+    assert geo.location_countries("Silicon Valley / Remote") == {"US"}
+
+
+def test_deny_words_and_noise():
+    for text in ("Anywhere", "Worldwide", "On-site", "Office", "Home based", "Various", "Flexible", "Distributed"):
+        assert geo.location_countries(text) == set(), text
+
+
+def test_subdivision_table():
+    _, names, codes = geo._subdivisions()
+    assert sum(1 for c in codes.values() if "US" in c) == 51  # 50 states + DC
+    assert codes["NSW"] == {"AU"} and codes["ON"] == {"CA"} and codes["DC"] == {"US"}
+    assert codes["NT"] == {"CA", "AU"}
+    assert codes["CA"] == {"US", "CA"}  # California, and Canada's ISO code
+    assert names["georgia"] == {"US", "GE"}
+    assert names["quebec"] == {"CA"}

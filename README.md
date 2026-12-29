@@ -142,3 +142,8 @@ cd frontend && npm test
 - ATS board list: the [ats-job-boards](https://github.com/storesignalhq/ats-job-boards) dataset, licensed CC BY 4.0.
 - Arbeitnow: free for personal use; Arbeitnow asks for payment for commercial use.
 - Greenhouse, Lever, Ashby, We Work Remotely and Hacker News are read from their public feeds or APIs.
+- City names: GeoNames, CC BY 4.0, https://www.geonames.org/ (`cities15000`, cities with at least 15,000 people).
+  The committed `src/lighthouse/matching/data/cities.tsv.gz` is generated from it; to regenerate (the output is
+  deterministic), download and unzip `https://download.geonames.org/export/dump/cities15000.zip` into an empty
+  directory and run `uv run python -I scripts/build_cities.py path/to/cities15000.txt`, or let the script fetch it
+  with `uv run python -I scripts/build_cities.py --download`. Name rules and the deny list are in the script.

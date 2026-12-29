@@ -1,3 +1,7 @@
+import gzip
+import json
+from importlib.resources import files
+
 from httpx import ASGITransport, AsyncClient
 
 from lighthouse.api.app import app_from_env
@@ -22,3 +26,14 @@ async def test_app_from_env_serves_index_and_api(tmp_path, monkeypatch):
             assert (await client.get("/api/me")).status_code == 401
     finally:
         get_settings.cache_clear()
+
+
+def test_geo_data_files_ship_inside_the_package():
+    # uv_build packs everything under src/lighthouse into the wheel and the image copies src/, so data files
+    # must live inside the package and be readable through importlib.resources.
+    data = files("lighthouse.matching") / "data"
+    assert "DE" in json.loads((data / "countries.json").read_text(encoding="utf-8"))
+    assert {"US", "CA", "AU"} <= set(json.loads((data / "subdivisions.json").read_text(encoding="utf-8")))
+    lines = gzip.decompress((data / "cities.tsv.gz").read_bytes()).decode("utf-8").splitlines()
+    assert len(lines) > 100_000
+    assert "berlin\tDE" in lines
