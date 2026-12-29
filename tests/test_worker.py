@@ -238,8 +238,11 @@ async def test_main_gives_llm_its_own_long_timeout_client(tmp_path, monkeypatch)
         llm = llm_factory()
         seen["timeout"] = llm._http.timeout
         seen["model"] = llm._model
+        seen["routing"] = llm._routing
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("OPENROUTER_REASONING", "Minimal")
+    monkeypatch.setenv("OPENROUTER_PROVIDER_SORT", "latency")
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'w.db'}")
     monkeypatch.setattr(worker, "run_forever", fake_run_forever)
     monkeypatch.setattr(worker, "configure_logging", lambda: None)
@@ -249,6 +252,8 @@ async def test_main_gives_llm_its_own_long_timeout_client(tmp_path, monkeypatch)
     finally:
         get_settings.cache_clear()
     assert seen["timeout"] == httpx.Timeout(120)
+    assert seen["routing"] == {"provider": {"require_parameters": True, "sort": "latency"},
+                               "reasoning": {"effort": "minimal"}}
 
 
 async def test_scheduled_run_failing_before_start_is_not_recreated_every_tick(engine, settings, fixed_now,

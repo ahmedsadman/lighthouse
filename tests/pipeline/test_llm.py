@@ -409,3 +409,96 @@ async def test_description_is_fenced(client):
     body = json.loads(route.calls[0].request.content)
     assert "<job_description>" in body["messages"][-1]["content"]
     assert "<job_description>" in body["messages"][0]["content"]
+
+
+@respx.mock
+async def test_default_routing_disables_reasoning_and_sorts_by_price(client):
+    route = respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    await client.classify(JOB)
+    body = json.loads(route.calls[0].request.content)
+    assert body["reasoning"] == {"enabled": False}
+    assert body["provider"] == {"require_parameters": True, "sort": "price"}
+
+
+@pytest.mark.parametrize(
+    ("reasoning", "expected"),
+    [("off", {"enabled": False}), ("minimal", {"effort": "minimal"}), ("high", {"effort": "high"})],
+)
+@respx.mock
+async def test_reasoning_setting_is_sent(reasoning, expected):
+    route = respx.post(URL).mock(return_value=_resp(json.dumps({"variants": ["developer"]})))
+    async with httpx.AsyncClient() as http:
+        await LLMClient("k", "m", http, reasoning=reasoning).expand_title("engineer")
+    assert json.loads(route.calls[0].request.content)["reasoning"] == expected
+
+
+@respx.mock
+async def test_default_reasoning_and_empty_sort_send_no_preference():
+    route = respx.post(URL).mock(return_value=_resp(json.dumps(CLASSIFICATION)))
+    async with httpx.AsyncClient() as http:
+        await LLMClient("k", "m", http, reasoning="default", provider_sort="").classify(JOB)
+    body = json.loads(route.calls[0].request.content)
+    assert "reasoning" not in body
+    assert body["provider"] == {"require_parameters": True}
+
+
+@respx.mock
+async def test_expand_title_uses_the_same_routing():
+    route = respx.post(URL).mock(return_value=_resp(json.dumps({"variants": ["developer"]})))
+    async with httpx.AsyncClient() as http:
+        await LLMClient("k", "m", http, provider_sort="throughput").expand_title("engineer")
+    body = json.loads(route.calls[0].request.content)
+    assert body["provider"] == {"require_parameters": True, "sort": "throughput"}
+    assert body["reasoning"] == {"enabled": False}
+
+
+@respx.mock
+async def test_usage_reports_reasoning_cached_tokens_and_provider(client):
+    usage = {
+        "prompt_tokens": 2400,
+        "completion_tokens": 250,
+        "cost": 0.00031,
+        "completion_tokens_details": {"reasoning_tokens": 120},
+        "prompt_tokens_details": {"cached_tokens": 1024},
+    }
+    body = {"choices": [{"message": {"content": json.dumps(CLASSIFICATION)}}], "usage": usage, "provider": "Baidu"}
+    respx.post(URL).mock(return_value=httpx.Response(200, json=body))
+    _, got = await client.classify(JOB)
+    assert got == LLMUsage(2400, 250, 0.00031, tokens_reasoning=120, tokens_cached=1024, provider="Baidu")
+
+
+@pytest.mark.parametrize(
+    ("extra", "body_provider"),
+    [
+        ({}, None),
+        ({"completion_tokens_details": None, "prompt_tokens_details": None}, 42),
+        ({"completion_tokens_details": "oops", "prompt_tokens_details": ["x"]}, ""),
+        ({"completion_tokens_details": {"reasoning_tokens": "many"}, "prompt_tokens_details": {"cached_tokens": None}},
+         {"name": "Baidu"}),
+    ],
+)
+@respx.mock
+async def test_missing_or_malformed_usage_details_are_zero(client, extra, body_provider):
+    usage = {"prompt_tokens": 2400, "completion_tokens": 250, "cost": 0.00031, **extra}
+    body = {"choices": [{"message": {"content": json.dumps(CLASSIFICATION)}}], "usage": usage}
+    if body_provider is not None:
+        body["provider"] = body_provider
+    respx.post(URL).mock(return_value=httpx.Response(200, json=body))
+    _, got = await client.classify(JOB)
+    assert got == LLMUsage(2400, 250, 0.00031)
+    assert (got.tokens_reasoning, got.tokens_cached, got.provider) == (0, 0, None)
+
+
+def test_llm_usage_is_frozen():
+    import dataclasses
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        LLMUsage(1, 2, 0.0).tokens_reasoning = 3  # type: ignore[misc]
+
+
+async def test_unknown_routing_values_are_rejected():
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(ValueError):
+            LLMClient("k", "m", http, reasoning="max")
+        with pytest.raises(ValueError):
+            LLMClient("k", "m", http, provider_sort="cheapest")

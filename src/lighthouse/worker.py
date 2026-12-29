@@ -223,7 +223,10 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     http = make_llm_client()  # sources build their own client per run
-    llm = LLMClient(settings.openrouter_api_key, settings.openrouter_model, http)
+    llm = LLMClient(
+        settings.openrouter_api_key, settings.openrouter_model, http,
+        reasoning=settings.openrouter_reasoning, provider_sort=settings.openrouter_provider_sort,
+    )
     try:
         await run_forever(
             settings, make_session_factory(engine),

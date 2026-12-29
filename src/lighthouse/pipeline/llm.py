@@ -10,6 +10,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from lighthouse.config import parse_provider_sort, parse_reasoning
 from lighthouse.matching.geo import REGIONS
 from lighthouse.matching.vocab import SENIORITY
 from lighthouse.sources.http import USER_AGENT
@@ -68,6 +69,9 @@ class LLMUsage:
     tokens_in: int
     tokens_out: int
     cost_usd: float
+    tokens_reasoning: int = 0  # part of tokens_out
+    tokens_cached: int = 0  # part of tokens_in
+    provider: str | None = None  # the OpenRouter provider that served the call
 
 
 @dataclass
@@ -316,17 +320,32 @@ def _error_message(body: object) -> str:
     return str(error)[:200] if error else ""
 
 
+def _detail_tokens(usage: dict, details_key: str, key: str) -> int:
+    """A token count nested in usage (e.g. completion_tokens_details.reasoning_tokens); 0 when missing or bad."""
+    details = usage.get(details_key)
+    value = details.get(key) if isinstance(details, dict) else None
+    try:
+        return max(int(value or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _usage(body: dict) -> LLMUsage:
+    provider = body.get("provider")
+    provider = (provider.strip() or None) if isinstance(provider, str) else None
     try:
         usage = body.get("usage") or {}
         return LLMUsage(
             int(usage.get("prompt_tokens") or 0),
             int(usage.get("completion_tokens") or 0),
             float(usage.get("cost") or 0.0),
+            tokens_reasoning=_detail_tokens(usage, "completion_tokens_details", "reasoning_tokens"),
+            tokens_cached=_detail_tokens(usage, "prompt_tokens_details", "cached_tokens"),
+            provider=provider,
         )
     except (TypeError, ValueError, AttributeError):
         logger.warning("unparseable usage in OpenRouter response: %r", body.get("usage"))
-        return LLMUsage(0, 0, 0.0)
+        return LLMUsage(0, 0, 0.0, provider=provider)
 
 
 def make_llm_client() -> httpx.AsyncClient:
@@ -340,11 +359,33 @@ def _strip_fences(text: str) -> str:
     return m.group(1) if m else text
 
 
+def _routing(reasoning: str, provider_sort: str) -> dict:
+    """Payload keys for reasoning and provider routing (spec 2026-12-29 section 1)."""
+    provider: dict[str, Any] = {"require_parameters": True}  # only providers that honour strict response_format
+    if provider_sort:
+        provider["sort"] = provider_sort
+    extra: dict[str, Any] = {"provider": provider}
+    if reasoning == "off":
+        extra["reasoning"] = {"enabled": False}
+    elif reasoning != "default":
+        extra["reasoning"] = {"effort": reasoning}
+    return extra
+
+
 class LLMClient:
-    def __init__(self, api_key: str, model: str, http: httpx.AsyncClient):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        http: httpx.AsyncClient,
+        *,
+        reasoning: str = "off",
+        provider_sort: str = "price",
+    ):
         self._api_key = api_key
         self._model = model
         self._http = http
+        self._routing = _routing(parse_reasoning(reasoning), parse_provider_sort(provider_sort))
 
     async def _call(
         self, system: str, user: str, name: str, schema: dict
@@ -360,6 +401,7 @@ class LLMClient:
                 "json_schema": {"name": name, "strict": True, "schema": schema},
             },
             "usage": {"include": True},
+            **self._routing,
         }
         headers = {
             "Authorization": f"Bearer {self._api_key}",
