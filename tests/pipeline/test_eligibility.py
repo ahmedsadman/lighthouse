@@ -333,12 +333,14 @@ def test_relocation_different_city_still_hidden():
 # ─── Location facts (computed once per candidate) ───────────────────────
 
 
-def facts(title="", location="", description="", looks_remote=True) -> LocationFacts:
+def facts(title="", location="Paris, France", description="", looks_remote=True) -> LocationFacts:
+    """Facts for a job; the default location is a known one, so that the description is scanned."""
     return location_facts(title, location, description, looks_remote)
 
 
 def test_facts_countries_from_location():
     assert facts(location="San Francisco, CA").countries == {"US"}
+    assert facts(location="").countries == frozenset()
     assert facts(location="Remote").countries == frozenset()
     assert facts(location=None).countries == frozenset()
 
@@ -377,18 +379,46 @@ def test_facts_worldwide_phrases_in_description(description):
 
 
 @pytest.mark.parametrize("description", [
+    "Our company is distributed by intention. We hire the best engineers we can find wherever they are.",
+    "Work wherever you are.",
+    "Work wherever you live.",
+    "Wherever you're based, you are welcome.",
+    "Wherever you’re based, you are welcome.",
+    "Work from wherever suits you.",
+    "We hire anywhere.",
+    "We hire from anywhere.",
+])
+def test_facts_more_worldwide_phrases(description):
+    assert facts(location="Ireland", description=description).worldwide
+
+
+@pytest.mark.parametrize("description", [
+    "We are a globally distributed team. This role is remote.",
     "We are a global leader in payments. This role is remote.",
     "This role is 100% remote.",
     "This role is fully remote.",
     "International customers love us; the role is remote.",
 ])
 def test_facts_not_worldwide(description):
-    assert not facts(location="Remote", description=description).worldwide
+    assert not facts(description=description).worldwide
 
 
-def test_facts_description_ignored_for_onsite_jobs():
+def test_facts_description_scope_ignored_for_onsite_jobs():
     f = facts(location="Paris, France", description="Work from anywhere. Remote within Europe.", looks_remote=False)
     assert not f.worldwide and f.regions == frozenset() and not f.utc_offset
+
+
+def test_facts_mentioned_countries_and_major_cities():
+    f = facts(location="San Francisco", description="We work in person in San Francisco, New York, and London.",
+              looks_remote=False)
+    assert "US" in f.countries and f.mentioned == {"US", "GB"}
+    assert facts(location="Paris, France", description="Teams in Germany.").mentioned == {"DE"}
+    assert facts(location="Paris, France", description="Our office is near Reading.").mentioned == set()
+
+
+def test_facts_description_not_scanned_when_location_unknown():
+    f = facts(location="Remote", description="Work from anywhere. Offices in Germany.")
+    assert f.mentioned == frozenset() and not f.worldwide  # unknown location is kept anyway
 
 
 @pytest.mark.parametrize("text, regions", [
@@ -421,17 +451,17 @@ def test_facts_regions_in_title():
 
 
 def test_facts_region_counts_only_in_a_remote_sentence():
-    f = facts(location="Remote", description="Our HQ is in Europe. This role is remote across APAC.\nPerks!")
+    f = facts(description="Our HQ is in Europe. This role is remote across APAC.\nPerks!")
     assert f.regions == {"apac"}
-    assert facts(location="Remote", description="We sell across Europe.\nThe job is remote.").regions == set()
-    assert facts(location="Remote", description="- Remote\n- Europe").regions == set()  # list items split
+    assert facts(description="We sell across Europe.\nThe job is remote.").regions == set()
+    assert facts(description="- Remote\n- Europe").regions == set()  # list items split
 
 
 def test_facts_utc_offset():
     assert facts(location="Remote (UTC+2)").utc_offset
     assert facts(location="Remote, GMT-5").utc_offset
-    assert facts(location="Remote", description="Remote, overlapping UTC−3 to UTC+1 hours.").utc_offset
-    assert not facts(location="Remote", description="Remote role. Meetings at 9am UTC+1.").utc_offset
+    assert facts(description="Remote, overlapping UTC−3 to UTC+1 hours.").utc_offset
+    assert not facts(description="Remote role. Meetings at 9am UTC+1.").utc_offset
     assert not facts(location="Remote (UTC)").utc_offset  # no offset
 
 
@@ -524,3 +554,45 @@ def test_unspecified_scope_without_countries_or_residence_is_unchanged():
 def test_other_scopes_ignore_locations():
     j = remote_job("worldwide", [], locations=[{"city": "San Francisco", "country": "US"}])
     assert remote_label(j, U, AT) == "worldwide"
+
+
+# ─── Description mentions (onsite and remote) ───────────────────────────
+
+GB_ONLY_JP_RESIDENT = UserProfile(46, "BD", None, frozenset({"BD"}), (("GB", None),))
+MERCOR = "We work in person five days a week in San Francisco, New York, and London."
+
+
+@pytest.mark.parametrize("location", ["San Francisco", "*HQ - San Francisco, CA"])
+def test_keep_onsite_when_description_names_a_target_city_country(location):
+    f = facts(location=location, description=MERCOR, looks_remote=False)
+    assert location_keep(f, GB_ONLY_JP_RESIDENT)
+    assert not location_keep(f, BD_JP)
+
+
+def test_keep_when_description_names_a_target_country():
+    f = facts(location="Paris, France", description="We also hire in Germany.", looks_remote=False)
+    assert location_keep(f, BD_DE)
+    assert not location_keep(f, BD_JP)
+    assert location_keep(facts(location="Paris, France", description="We also hire in Germany."), BD_DE)
+
+
+def test_mentioned_residence_does_not_keep():
+    f = facts(location="Paris, France", description="We also have a team in Bangladesh.")
+    assert not location_keep(f, BD_JP)
+
+
+def test_minor_city_name_in_description_does_not_count():
+    f = facts(location="Paris, France", description="Our second office is in Reading.", looks_remote=False)
+    assert not location_keep(f, GB_ONLY_JP_RESIDENT)
+
+
+def test_keep_when_description_names_the_target_city():
+    u = UserProfile(47, "BD", None, frozenset(), (("DE", "Munich"),))
+    f = facts(location="Paris, France", description="Some roles sit in our München office.", looks_remote=False)
+    assert location_keep(f, u)
+
+
+def test_keep_elastic_style_worldwide_remote():
+    f = facts(location="Ireland", description="Our company is distributed by intention. We hire the best "
+                                               "engineers we can find wherever they are. Remote role.")
+    assert f.worldwide and location_keep(f, BD_DE)

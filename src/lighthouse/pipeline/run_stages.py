@@ -520,7 +520,7 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
         if not remote:
             description = prep(c.description)
             remote = remote_match(join_prepped(title, prep(c.location or ""), description))
-        facts = location_facts(c.title, c.location, c.description if remote else None, remote)
+        facts = location_facts(c.title, c.location, c.description, remote)
         if not any(location_keep(facts, idx.profiles[u]) for u in c.users):
             continue  # stays pending: a later run may have a user it fits
         if c.gate_status == "pending":

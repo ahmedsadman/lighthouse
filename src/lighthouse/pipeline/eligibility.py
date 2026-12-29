@@ -195,6 +195,14 @@ WORLDWIDE_PHRASES: tuple[str, ...] = (
     "in any timezone",
     "from any time zone",
     "from any timezone",
+    "wherever you are",
+    "wherever they are",
+    "wherever you live",
+    "wherever you're based",
+    "wherever you’re based",
+    "from wherever",
+    "hire anywhere",
+    "hire from anywhere",
 )
 # Region names -> region tags of countries.json (`geo.REGIONS`).
 REGION_NAMES: dict[str, str] = {
@@ -244,30 +252,38 @@ class LocationFacts:
     utc_offset: bool = False  # an explicit UTC/GMT offset in the title/location or a remote sentence
     region_named: bool = False  # a region is named in the title or location itself
     location: str = ""  # folded location, for target city mentions
+    mentioned: frozenset[str] = frozenset()  # countries the description names, by name or by a major city
+    description: str = ""  # folded description, for target city mentions
 
 
 def location_facts(title: str | None, location_raw: str | None, description: str | None,
                    looks_remote: bool) -> LocationFacts:
     """Facts for `location_keep`. Only remote-looking jobs need the worldwide/region/offset facts, so only they
-    have their title and description scanned; in the description, regions and offsets count only in a sentence
-    (or list item) that says "remote"."""
+    have their title scanned for them. The description is scanned once, and only when the location is known
+    (an unknown one is kept anyway): for countries and major cities it names, and for a remote job, for
+    worldwide phrases and for regions and offsets in a sentence (or list item) that says "remote"."""
     countries = geo.location_countries(location_raw)
     location = geo.fold(location_raw or "")
-    if not looks_remote:
-        return LocationFacts(countries, False, location=location)
-    head = f"{title or ''}\n{location_raw or ''}"
-    worldwide = _WORLDWIDE_WORDS.search(head) is not None
-    named = _regions_in(head)
+    worldwide, named, offset = False, set(), False
+    if looks_remote:
+        head = f"{title or ''}\n{location_raw or ''}"
+        worldwide = _WORLDWIDE_WORDS.search(head) is not None
+        named = _regions_in(head)
+        offset = _UTC_OFFSET.search(head) is not None
     regions = set(named)
-    offset = _UTC_OFFSET.search(head) is not None
-    if description:
-        worldwide = worldwide or _WORLDWIDE_PHRASES.search(description) is not None
-        if _REGION_OR_OFFSET.search(description):  # most descriptions name none: skip the sentence split
-            for sentence in _SENTENCE_END.split(description):
-                if _REMOTE_WORD.search(sentence):
-                    regions |= _regions_in(sentence)
-                    offset = offset or _UTC_OFFSET.search(sentence) is not None
-    return LocationFacts(countries, True, worldwide, frozenset(regions), offset, bool(named), location)
+    mentioned, folded = frozenset(), ""
+    if description and (countries or named):
+        folded = geo.fold(description)
+        mentioned = geo.countries_named(description, folded) | geo.major_city_countries(description)
+        if looks_remote:
+            worldwide = worldwide or _WORLDWIDE_PHRASES.search(description) is not None
+            if _REGION_OR_OFFSET.search(description):  # most descriptions name none: skip the sentence split
+                for sentence in _SENTENCE_END.split(description):
+                    if _REMOTE_WORD.search(sentence):
+                        regions |= _regions_in(sentence)
+                        offset = offset or _UTC_OFFSET.search(sentence) is not None
+    return LocationFacts(countries, looks_remote, worldwide, frozenset(regions), offset, bool(named), location,
+                         mentioned, folded)
 
 
 def _target_city_named(location: str, user: UserProfile) -> bool:
@@ -285,13 +301,16 @@ def _user_regions(user: UserProfile) -> frozenset[str]:
 
 def location_keep(facts: LocationFacts, user: UserProfile) -> bool:
     """Cheap pre-LLM check, loose on purpose (doubt -> keep). A job whose location names no known country (nor,
-    for a remote job, a region) is kept. A target city named keeps any job; otherwise an onsite/hybrid job needs
-    a target country, and a remote job a target or residence country, a worldwide scope, a region of the
+    for a remote job, a region) is kept. A target country or city in the location or the description keeps any
+    job (description countries include those of major cities named there); otherwise an onsite/hybrid job is
+    rejected, and a remote job needs the residence country in its location, a worldwide scope, a region of the
     residence or a target country, or a stated UTC offset. Unknown residence keeps every remote job."""
     if not facts.countries and not (facts.looks_remote and facts.region_named):
         return True
     targets = {geo.norm_country(country) for country, _ in user.targets}
-    if facts.countries & targets or _target_city_named(facts.location, user):
+    if (facts.countries | facts.mentioned) & targets:
+        return True
+    if _target_city_named(facts.location, user) or _target_city_named(facts.description, user):
         return True
     if not facts.looks_remote:
         return False
