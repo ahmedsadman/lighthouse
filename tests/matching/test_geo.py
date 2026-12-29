@@ -173,3 +173,32 @@ def test_country_code_after_comma_is_a_hint():
     assert geo.location_countries("Paris, fr") == geo.location_countries("Paris")  # lowercase: no hint
     assert geo.location_countries("Remote FR") == set()  # not after a comma
     assert geo.location_countries("Remote, EU") == set()  # not a country code
+
+
+def test_city_data_major_column():
+    assert geo._city_index()["london"] == {"GB", "CA"}
+    assert geo._major_index()["london"] == {"GB"}
+    assert "reading" not in geo._major_index()
+
+
+def test_major_city_countries():
+    text = "We work in person five days a week in San Francisco, New York, and London."
+    assert geo.major_city_countries(text) == {"US", "GB"}
+    assert geo.major_city_countries("Our office is in München.") == {"DE"}
+    assert geo.major_city_countries("Reading, Bath and Nice are lovely.") == set()  # minor names never count
+    assert geo.major_city_countries("we love london and paris") == set()  # lowercase: not a place name here
+    assert geo.major_city_countries("New York") == {"US"}  # longest name, not "York"
+    assert geo.major_city_countries("") == set()
+    assert geo.major_city_countries(None) == set()
+
+
+def test_countries_named_is_uncached_countries_in():
+    text = "Join us in Berlin, Germany or anywhere in the US."
+    assert geo.countries_named(text) == geo.countries_in(text) == {"DE", "US"}
+    assert geo.countries_named(text, geo.fold(text)) == {"DE", "US"}
+    assert not hasattr(geo.countries_named, "cache_info")
+
+
+def test_fold_ascii_fast_path_matches_unicode_path():
+    assert geo.fold("  Hello World ") == "hello world"
+    assert geo.fold("München ZÜRICH") == "munchen zurich"

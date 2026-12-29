@@ -145,4 +145,5 @@ cd frontend && npm test
   The committed `src/lighthouse/matching/data/cities.tsv.gz` is generated from it; to regenerate (the output is
   deterministic), download and unzip `https://download.geonames.org/export/dump/cities15000.zip` into an empty
   directory and run `uv run python -I scripts/build_cities.py path/to/cities15000.txt`, or let the script fetch it
-  with `uv run python -I scripts/build_cities.py --download`. Name rules and the deny list are in the script.
+  with `uv run python -I scripts/build_cities.py --download`. Name rules, the deny list and the major-city rule
+  (population at least 500,000 or a national capital) are in the script.

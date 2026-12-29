@@ -36,4 +36,4 @@ def test_geo_data_files_ship_inside_the_package():
     assert {"US", "CA", "AU"} <= set(json.loads((data / "subdivisions.json").read_text(encoding="utf-8")))
     lines = gzip.decompress((data / "cities.tsv.gz").read_bytes()).decode("utf-8").splitlines()
     assert len(lines) > 100_000
-    assert "berlin\tDE" in lines
+    assert "berlin\tDE\tDE" in lines  # name, countries, countries where it is a major city

@@ -4,8 +4,10 @@ Usage:
     uv run python -I scripts/build_cities.py path/to/cities15000.txt
     uv run python -I scripts/build_cities.py --download   # fetches cities15000.zip from geonames.org
 
-Output: one line per folded city name, `name<TAB>CC[,CC...]` (countries sorted), lines sorted, gzip mtime 0, so
-the same input always gives the same bytes. City names: GeoNames (https://www.geonames.org/), CC BY 4.0.
+Output: one line per folded city name, `name<TAB>CC[,CC...]<TAB>MAJOR[,MAJOR...]` (countries sorted; MAJOR = the
+countries where the name belongs to a major city, population >= 500,000 or a national capital, empty when none),
+lines sorted, gzip mtime 0, so the same input always gives the same bytes.
+City names: GeoNames (https://www.geonames.org/), CC BY 4.0.
 
 The input is untrusted downloaded data: it is only parsed as tab-separated text, never executed.
 """
@@ -27,7 +29,11 @@ DEFAULT_OUT = ROOT / "src" / "lighthouse" / "matching" / "data" / "cities.tsv.gz
 DOWNLOAD_URL = "https://download.geonames.org/export/dump/cities15000.zip"
 
 # GeoNames "geoname" table columns (0-based).
-COL_NAME, COL_ASCII, COL_ALTERNATES, COL_COUNTRY = 1, 2, 3, 8
+COL_NAME, COL_ASCII, COL_ALTERNATES, COL_FEATURE, COL_COUNTRY, COL_POPULATION = 1, 2, 3, 7, 8, 14
+
+# A major city: big enough (or a national capital) that naming it in a description means that place.
+MAJOR_POPULATION = 500_000
+CAPITAL_FEATURE = "PPLC"
 
 MIN_KEY = 3
 MIN_ALTERNATE = 4
@@ -78,38 +84,53 @@ def dropped_keys() -> frozenset[str]:
     return frozenset(countries | REGION_WORDS | DENY)
 
 
-def parse(lines) -> dict[str, set[str]]:
-    """Folded name -> countries. A key that is some city's own name (name or ASCII name) only lists the
-    countries of cities with that own name: alternate names (often former names: "Berlin" for North Canton,
-    Ohio; "Perth" for Perth Amboy) only count for keys no city is actually called."""
-    drop = dropped_keys()
-    primary: dict[str, set[str]] = defaultdict(set)
-    alternate: dict[str, set[str]] = defaultdict(set)
+def is_major(cols: list[str]) -> bool:
+    population = cols[COL_POPULATION].strip() if len(cols) > COL_POPULATION else ""
+    return cols[COL_FEATURE].strip() == CAPITAL_FEATURE or (population.isdigit() and
+                                                             int(population) >= MAJOR_POPULATION)
 
-    def add(target: dict[str, set[str]], name: str, country: str) -> None:
+
+def parse(lines) -> dict[str, tuple[set[str], set[str]]]:
+    """Folded name -> (countries, countries where it is a major city's name). A key that is some city's own name
+    (name or ASCII name) only lists the countries of cities with that own name: alternate names (often former
+    names: "Berlin" for North Canton, Ohio; "Perth" for Perth Amboy) only count for keys no city is actually
+    called."""
+    drop = dropped_keys()
+    primary: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
+    alternate: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
+
+    def add(target: dict[str, tuple[set[str], set[str]]], name: str, country: str, major: bool) -> None:
         key = key_of(name)
         if len(key) >= MIN_KEY and key not in drop:
-            target[key].add(country)
+            countries, majors = target[key]
+            countries.add(country)
+            if major:
+                majors.add(country)
 
     for line in lines:
         cols = line.rstrip("\r\n").split("\t")
         if len(cols) <= COL_COUNTRY or not cols[COL_COUNTRY].strip():
             continue
         country = cols[COL_COUNTRY].strip().upper()
-        add(primary, cols[COL_NAME], country)
-        add(primary, cols[COL_ASCII], country)
+        major = is_major(cols)
+        add(primary, cols[COL_NAME], country, major)
+        add(primary, cols[COL_ASCII], country, major)
         for name in cols[COL_ALTERNATES].split(","):
             if is_good_alternate(name.strip()):
-                add(alternate, name.strip(), country)
-    index = {key: ccs for key, ccs in alternate.items() if key not in primary}
+                add(alternate, name.strip(), country, major)
+    index = {key: value for key, value in alternate.items() if key not in primary}
     index.update(primary)
     for key, country in MANUAL_ALIASES.items():
-        index.setdefault(key, set()).add(country)
+        countries, majors = index.setdefault(key, (set(), set()))
+        countries.add(country)
+        majors.add(country)
     return index
 
 
-def write(index: dict[str, set[str]], out: Path) -> None:
-    text = "".join(sorted(f"{key}\t{','.join(sorted(ccs))}\n" for key, ccs in index.items()))
+def write(index: dict[str, tuple[set[str], set[str]]], out: Path) -> None:
+    text = "".join(sorted(
+        f"{key}\t{','.join(sorted(ccs))}\t{','.join(sorted(majors))}\n" for key, (ccs, majors) in index.items()
+    ))
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as gz:
         gz.write(text.encode("utf-8"))
@@ -117,7 +138,7 @@ def write(index: dict[str, set[str]], out: Path) -> None:
     out.write_bytes(buf.getvalue())
 
 
-def build(src: Path, out: Path) -> dict[str, set[str]]:
+def build(src: Path, out: Path) -> dict[str, tuple[set[str], set[str]]]:
     with open(src, encoding="utf-8") as f:
         index = parse(f)
     write(index, out)
@@ -145,8 +166,10 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         src = download(Path(tmp)) if args.download else args.src
         index = build(src, args.out)
-    ambiguous = sum(1 for ccs in index.values() if len(ccs) > 1)
-    print(f"{len(index)} keys, {ambiguous} in more than one country -> {args.out} ({args.out.stat().st_size} bytes)")
+    ambiguous = sum(1 for ccs, _ in index.values() if len(ccs) > 1)
+    major = sum(1 for _, majors in index.values() if majors)
+    print(f"{len(index)} keys, {ambiguous} in more than one country, {major} major -> {args.out} "
+          f"({args.out.stat().st_size} bytes)")
     return 0
 
 

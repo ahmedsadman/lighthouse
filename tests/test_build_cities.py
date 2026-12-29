@@ -11,18 +11,21 @@ bc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bc)
 
 
-def row(name, ascii_name, alternates, cc, population=20000):
+def row(name, ascii_name, alternates, cc, population=20000, fcode="PPL"):
     cols = [""] * 19
     cols[0] = "1"
     cols[1], cols[2], cols[3] = name, ascii_name, ",".join(alternates)
-    cols[8], cols[14] = cc, str(population)
+    cols[7], cols[8], cols[14] = fcode, cc, str(population)
     return "\t".join(cols)
 
 
 ROWS = [
-    row("München", "Muenchen", ["Munich", "Monaco di Baviera", "MUC", "Мюнхен", "munich-lower", "Mü1"], "DE"),
-    row("London", "London", ["Londres", "LDN", "Lon"], "GB"),
-    row("London", "London", [], "CA"),
+    row("München", "Muenchen", ["Munich", "Monaco di Baviera", "MUC", "Мюнхен", "munich-lower", "Mü1"], "DE",
+        population=1_260_391),
+    row("London", "London", ["Londres", "LDN", "Lon"], "GB", population=8_961_989, fcode="PPLC"),
+    row("London", "London", [], "CA", population=422_324),
+    row("Reading", "Reading", [], "GB", population=244_070),
+    row("Vaduz", "Vaduz", [], "LI", population=5_197, fcode="PPLC"),
     row("Remote", "Remote", [], "US"),
     row("Ab", "Ab", [], "FR"),
     row("Georgia", "Georgia", ["Europe", "Worldwide"], "US"),
@@ -32,14 +35,26 @@ ROWS = [
 ]
 
 
-def build(tmp_path) -> dict[str, str]:
+def build_lines(tmp_path) -> list[list[str]]:
     src = tmp_path / "cities.txt"
     src.write_text("\n".join(ROWS) + "\n", encoding="utf-8")
     out = tmp_path / "cities.tsv.gz"
     bc.build(src, out)
     lines = gzip.decompress(out.read_bytes()).decode("utf-8").splitlines()
     assert lines == sorted(lines)
-    return dict(line.split("\t") for line in lines)
+    return [line.split("\t") for line in lines]
+
+
+def build(tmp_path) -> dict[str, str]:
+    """Folded name -> countries."""
+    return {cols[0]: cols[1] for cols in build_lines(tmp_path)}
+
+
+def build_major(tmp_path) -> dict[str, str]:
+    """Folded name -> countries where the name is a major city's (third column)."""
+    rows = build_lines(tmp_path)
+    assert all(len(cols) == 3 for cols in rows)
+    return {cols[0]: cols[2] for cols in rows}
 
 
 def test_names_and_latin_alternates(tmp_path):
@@ -94,3 +109,14 @@ def test_output_is_deterministic(tmp_path):
     first = (tmp_path / "cities.tsv.gz").read_bytes()
     build(tmp_path)
     assert (tmp_path / "cities.tsv.gz").read_bytes() == first
+
+
+def test_major_cities_marked_by_population_or_capital(tmp_path):
+    major = build_major(tmp_path)
+    assert major["munchen"] == "DE" and major["munich"] == "DE"  # >= 500,000, alternates too
+    assert major["london"] == "GB"  # the Canadian London is not major
+    assert major["londres"] == "GB"
+    assert major["vaduz"] == "LI"  # national capital (PPLC)
+    assert major["reading"] == ""
+    assert major["berlin"] == ""
+    assert major["nyc"] == "US"  # manual aliases count as major

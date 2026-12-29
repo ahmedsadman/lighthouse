@@ -30,6 +30,8 @@ _DATA = Path(__file__).parent / "data" / "countries.json"
 
 def fold(text: str) -> str:
     """Lowercase and strip accents, for case/accent-insensitive comparison."""
+    if text.isascii():  # same result, much faster on long English text
+        return text.casefold().strip()
     decomposed = unicodedata.normalize("NFKD", text)
     stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
     return stripped.casefold().strip()
@@ -78,6 +80,27 @@ def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)")
 
 
+def _trie(names) -> str:
+    """Regex alternation of the names as a character trie: same matches as a longest-first alternation (greedy,
+    backtracking to shorter names), but each position tries one branch per character instead of every name, which
+    matters on long texts."""
+    root: dict = {}
+    for name in names:
+        node = root
+        for ch in name:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def emit(node: dict) -> str:
+        branches = [re.escape(ch) + emit(child) for ch, child in sorted(node.items()) if ch]
+        if not branches:
+            return ""
+        body = branches[0] if len(branches) == 1 else f"(?:{'|'.join(branches)})"
+        return f"(?:{body})?" if "" in node else body
+
+    return emit(root)
+
+
 # Names that also denote places inside other countries (US states, "Latin America"): never used to reject.
 _AMBIGUOUS_NAMES = frozenset({"georgia", "jersey", "america"})
 # Sub-national places containing a country name, masked before looking for countries.
@@ -96,7 +119,7 @@ def _country_patterns() -> tuple[re.Pattern[str], dict[str, str], re.Pattern[str
                 codes.setdefault(name, code)
             elif fold(name) not in _AMBIGUOUS_NAMES:
                 folded.setdefault(fold(name), code)
-    name_re = name_pattern(list(folded))
+    name_re = re.compile(rf"(?<!\w)(?:{_trie(folded)})(?!\w)")
     code_re = re.compile(rf"(?<![\w.])(?:{'|'.join(sorted(codes, key=len, reverse=True))})(?![\w])")
     return name_re, folded, code_re, codes
 
@@ -104,10 +127,17 @@ def _country_patterns() -> tuple[re.Pattern[str], dict[str, str], re.Pattern[str
 @lru_cache(maxsize=65536)
 def countries_in(text: str | None) -> frozenset[str]:
     """ISO-2 codes of the countries a free-text location names (whole words; ambiguous names ignored)."""
+    return countries_named(text)
+
+
+def countries_named(text: str | None, folded: str | None = None) -> frozenset[str]:
+    """`countries_in` without the cache, for long texts such as descriptions; `folded` is `fold(text)` when the
+    caller already has it."""
     if not text or not text.strip():
         return frozenset()
-    name_re, folded, code_re, codes = _country_patterns()
-    found = {folded[m.group(0)] for m in name_re.finditer(_MASKED_PLACES.sub(" ", fold(text)))}
+    name_re, names, code_re, codes = _country_patterns()
+    folded = fold(text) if folded is None else folded
+    found = {names[m.group(0)] for m in name_re.finditer(_MASKED_PLACES.sub(" ", folded))}
     found |= {codes[m.group(0)] for m in code_re.finditer(text)}
     return frozenset(found)
 
@@ -172,19 +202,35 @@ _SUBDIVISION_CODE = re.compile(r",\s*([A-Z]{2,3})(?!\w)")
 
 
 @lru_cache(maxsize=1)
-def _city_index() -> dict[str, frozenset[str]]:
-    """Folded city name -> countries (GeoNames cities15000, built by scripts/build_cities.py). Loaded on first
+def _city_data() -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """(folded city name -> countries, folded name -> countries where it names a major city: population
+    >= 500,000 or a national capital). GeoNames cities15000, built by scripts/build_cities.py; loaded on first
     use; each distinct country set is one shared frozenset."""
     shared: dict[str, frozenset[str]] = {}
     index: dict[str, frozenset[str]] = {}
+    major: dict[str, frozenset[str]] = {}
+
+    def one(ccs: str) -> frozenset[str]:
+        value = shared.get(ccs)
+        if value is None:
+            value = shared[ccs] = frozenset(ccs.split(","))
+        return value
+
     with gzip.open(_CITIES, "rt", encoding="utf-8") as f:
         for line in f:
-            key, _, ccs = line.rstrip("\n").partition("\t")
-            value = shared.get(ccs)
-            if value is None:
-                value = shared[ccs] = frozenset(ccs.split(","))
-            index[key] = value
-    return index
+            key, ccs, majors = line.rstrip("\n").split("\t")
+            index[key] = one(ccs)
+            if majors:
+                major[key] = one(majors)
+    return index, major
+
+
+def _city_index() -> dict[str, frozenset[str]]:
+    return _city_data()[0]
+
+
+def _major_index() -> dict[str, frozenset[str]]:
+    return _city_data()[1]
 
 
 @lru_cache(maxsize=1)
@@ -251,12 +297,49 @@ def _city_countries(text: str) -> set[str]:
     return found
 
 
+_WORD = re.compile(r"\w+")
+
+
+def major_city_countries(text: str | None) -> frozenset[str]:
+    """Countries of the major cities a long text (a description) names; uncached. Same longest-first n-gram scan
+    as for locations, but a name starts only at a capitalised word ("London", not "london") and counts only when
+    it is a major city's name, so small towns named like words ("Reading", "Bath") never count."""
+    if not text:
+        return frozenset()
+    index, major = _city_data()
+    words = _WORD.findall(text)
+    folded: dict[int, str] = {}
+
+    def word(j: int) -> str:
+        w = folded.get(j)
+        if w is None:
+            w = folded[j] = fold(words[j])
+        return w
+
+    found: set[str] = set()
+    i, total = 0, len(words)
+    while i < total:
+        if not words[i][0].isupper():
+            i += 1
+            continue
+        for n in range(min(_MAX_CITY_WORDS, total - i), 0, -1):
+            key = " ".join(word(j) for j in range(i, i + n))
+            if key in index:
+                found |= major.get(key, frozenset())
+                i += n
+                break
+        else:
+            i += 1
+    return frozenset(found)
+
+
 @lru_cache(maxsize=65536)
 def location_countries(text: str | None) -> frozenset[str]:
     """ISO-2 codes a free-text job location points to; empty when unknown.
 
     Country names win. Otherwise subdivision hints H (US states, Canadian provinces, Australian states, and
-    ISO country codes after a comma) and city countries C: C & H when both are found (C | H if they don't overlap), else whichever was found.
+    ISO country codes after a comma) and city countries C: C & H when both are found (C | H if they don't
+    overlap), else whichever was found.
     An ambiguous city counts as all its countries ("London" -> {GB, CA}).
     """
     if not text or not text.strip():
