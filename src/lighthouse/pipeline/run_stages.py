@@ -168,6 +168,12 @@ class Candidate:
             self._description = zlib.decompress(self._description_z).decode()
         return self._description
 
+    def release_description(self) -> None:
+        """Forget the decompressed description when it can be decompressed again (a stored job's blob is
+        loaded); a fresh job's description exists only in memory and is kept."""
+        if self._description_z is not None:
+            self._description = None
+
 
 def _owners(job: RawJob | Candidate, index: TitleIndex) -> set[int]:
     """Approved users whose titles match. HN comments are matched on their full text (several roles per post)."""
@@ -521,8 +527,9 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
         if not remote:
             description = prep(c.description)
             remote = remote_match(join_prepped(title, prep(c.location or ""), description))
-        facts = location_facts(c.title, c.location, c.description, remote)
+        facts = location_facts(c.title, c.location, lambda: c.description, remote)
         if not any(location_keep(facts, idx.profiles[u]) for u in c.users):
+            c.release_description()
             continue  # stays pending: a later run may have a user it fits
         if c.gate_status == "pending":
             if description is None:
@@ -535,6 +542,8 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
             updates.append(values)
         if c.gate_status == "passed":
             passed.append(c)
+        else:
+            c.release_description()
     await commit()
     ctx.funnel["gate_passed"] += len(passed)
     return passed

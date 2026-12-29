@@ -12,6 +12,7 @@ from lighthouse.db import make_session_factory
 from lighthouse.matching.normalize import builtin_chips, normalize
 from lighthouse.models import (AtsBoard, Job, PurgedJob, Run, SearchLocation, SearchTitle, TitleChip,
                                TitleWordCount, User, UserJob)
+from lighthouse.pipeline import run_stages
 from lighthouse.pipeline.llm import (Classification, LLMJobError, LLMStopError, LLMTransientError, LLMUsage, Loc,
                                     RemoteScope)
 from lighthouse.pipeline.run import RunReport, execute_run
@@ -952,3 +953,51 @@ def test_classification_values_leave_employment_type_null():
 
     values = run_stages._classification_values(relocation_cls())
     assert "employment_type" in values and values["employment_type"] is None
+
+
+def test_llm_calls_count_only_billed_responses():
+    ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
+    ctx.add_usage(LLMUsage(0, 0, 0.0, billed=False))
+    assert ctx.llm_calls == 0
+    ctx.add_usage(LLMUsage(10, 2, 0.5))
+    assert (ctx.llm_calls, ctx.tokens_in, ctx.tokens_out) == (1, 10, 2)
+
+
+def _gate_idx(profile):
+    from lighthouse.matching.index import build_index
+    return run_stages.Indexes(build_index([], {}), {profile.user_id: profile}, [], frozenset(), [], frozenset())
+
+
+class _NullDB:
+    async def execute(self, stmt, params=None):
+        pass
+
+    async def commit(self):
+        pass
+
+
+def _retried(job_id, location, description, remote_flag=None, gate_status="pending"):
+    return run_stages.Candidate(job_id, "greenhouse", "Backend Engineer", None, location, remote_flag, (), "h", None,
+                                gate_status, {1}, _description_z=zlib.compress(description.encode()))
+
+
+async def test_rejected_and_gate_failed_retried_candidates_drop_their_description():
+    from lighthouse.pipeline.eligibility import UserProfile
+    de = UserProfile(1, "BD", None, frozenset({"BD"}), (("DE", None),))
+    rejected = _retried(1, "Paris, France", "Visa sponsorship offered.")
+    failed = _retried(2, "Berlin, Germany", "Nothing special here.")
+    passed = _retried(3, "Berlin, Germany", "Visa sponsorship offered.")
+    ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
+    result = await run_stages.gate_candidates(_NullDB(), ctx, _gate_idx(de), [rejected, failed, passed])
+    assert result == [passed]
+    assert rejected._description is None and failed._description is None
+    assert passed.description == "Visa sponsorship offered."
+
+
+async def test_description_not_loaded_when_location_unknown_and_gate_known():
+    from lighthouse.pipeline.eligibility import UserProfile
+    de = UserProfile(1, "BD", None, frozenset({"BD"}), (("DE", None),))
+    c = _retried(1, "Remote", "Work from anywhere.", remote_flag=True, gate_status="passed")
+    ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
+    assert await run_stages.gate_candidates(_NullDB(), ctx, _gate_idx(de), [c]) == [c]
+    assert c._description is None

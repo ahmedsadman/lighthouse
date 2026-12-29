@@ -1,6 +1,7 @@
 """Per-user eligibility rules (spec section 10.3). Pure logic, no I/O."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -269,12 +270,13 @@ class LocationFacts:
     description: str = ""  # folded description, for target city mentions
 
 
-def location_facts(title: str | None, location_raw: str | None, description: str | None,
+def location_facts(title: str | None, location_raw: str | None, description: str | Callable[[], str] | None,
                    looks_remote: bool) -> LocationFacts:
     """Facts for `location_keep`. Only remote-looking jobs need the worldwide/region/offset facts, so only they
     have their title scanned for them. The description is scanned once, and only when the location is known
     (an unknown one is kept anyway): for countries and major cities it names, and for a remote job, for
-    worldwide phrases and for regions and offsets in a sentence (or list item) that says "remote"."""
+    worldwide phrases and for regions and offsets in a sentence (or list item) that says "remote". `description`
+    may be a callable, called only then (a stored description is decompressed only when needed)."""
     countries = geo.location_countries(location_raw)
     location = geo.fold(location_raw or "")
     worldwide, named, offset = False, set(), False
@@ -285,6 +287,8 @@ def location_facts(title: str | None, location_raw: str | None, description: str
         offset = _UTC_OFFSET.search(head) is not None
     regions = set(named)
     mentioned, folded = frozenset(), ""
+    if callable(description):
+        description = description() if countries or named else None
     if description and (countries or named):
         folded = geo.fold(description)
         mentioned = geo.countries_named(description, folded) | geo.major_city_countries(description)
