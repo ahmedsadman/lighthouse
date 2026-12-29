@@ -164,3 +164,12 @@ def test_subdivision_table():
     assert codes["CA"] == {"US", "CA"}  # California, and Canada's ISO code
     assert names["georgia"] == {"US", "GE"}
     assert names["quebec"] == {"CA"}
+
+
+def test_country_code_after_comma_is_a_hint():
+    assert geo.location_countries("Paris, FR") == {"FR"}
+    assert geo.location_countries("Remote, FR") == {"FR"}
+    assert geo.location_countries("Remote, IN") == {"IN", "US"}  # Indiana too
+    assert geo.location_countries("Paris, fr") == geo.location_countries("Paris")  # lowercase: no hint
+    assert geo.location_countries("Remote FR") == set()  # not after a comma
+    assert geo.location_countries("Remote, EU") == set()  # not a country code

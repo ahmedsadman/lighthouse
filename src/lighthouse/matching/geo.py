@@ -166,7 +166,8 @@ def same_city(a: str, b: str) -> bool:
 _CITIES = Path(__file__).parent / "data" / "cities.tsv.gz"
 _SUBDIVISIONS = Path(__file__).parent / "data" / "subdivisions.json"
 _MAX_CITY_WORDS = 4
-# A subdivision code counts only uppercase and right after a comma in the original text (", CA", ", NSW").
+# A subdivision or country code counts only uppercase and right after a comma in the original text (", CA",
+# ", NSW", ", FR").
 _SUBDIVISION_CODE = re.compile(r",\s*([A-Z]{2,3})(?!\w)")
 
 
@@ -210,13 +211,24 @@ def _subdivisions() -> tuple[re.Pattern[str], dict[str, frozenset[str]], dict[st
     )
 
 
+def _code_countries(code: str) -> frozenset[str]:
+    """Countries of an uppercase code found after a comma: a subdivision code (with the ISO country of the same
+    code, if any) or else an ISO 3166-1 alpha-2 country code ("Paris, FR")."""
+    found = _subdivisions()[2].get(code)
+    if found is None and len(code) == 2 and is_country(code):
+        found = frozenset({code})
+    return found or frozenset()
+
+
 def _subdivision_hints(text: str) -> tuple[set[str], str]:
-    """Countries hinted by subdivision names/codes, and the text with the matched codes blanked out."""
-    name_re, names, codes = _subdivisions()
+    """Countries hinted by subdivision names and by subdivision/country codes after a comma, and the text with
+    the matched codes blanked out."""
+    name_re, names, _ = _subdivisions()
     hints = {cc for m in name_re.finditer(fold(text)) for cc in names[m.group(0)]}
-    spans = [m.span(1) for m in _SUBDIVISION_CODE.finditer(text) if m.group(1) in codes]
-    for start, end in reversed(spans):
-        hints |= codes[text[start:end]]
+    matches = ((m.span(1), _code_countries(m.group(1))) for m in _SUBDIVISION_CODE.finditer(text))
+    found = [(span, ccs) for span, ccs in matches if ccs]
+    for (start, end), ccs in reversed(found):
+        hints |= ccs
         text = text[:start] + " " + text[end:]
     return hints, text
 
@@ -243,8 +255,8 @@ def _city_countries(text: str) -> set[str]:
 def location_countries(text: str | None) -> frozenset[str]:
     """ISO-2 codes a free-text job location points to; empty when unknown.
 
-    Country names win. Otherwise subdivision hints H (US states, Canadian provinces, Australian states) and
-    city countries C: C & H when both are found (C | H if they don't overlap), else whichever was found.
+    Country names win. Otherwise subdivision hints H (US states, Canadian provinces, Australian states, and
+    ISO country codes after a comma) and city countries C: C & H when both are found (C | H if they don't overlap), else whichever was found.
     An ambiguous city counts as all its countries ("London" -> {GB, CA}).
     """
     if not text or not text.strip():
