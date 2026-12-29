@@ -77,6 +77,10 @@ class RunContext:
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
+    llm_calls: int = 0  # billed responses (those that returned usage)
+    tokens_reasoning: int = 0
+    tokens_cached: int = 0
+    providers: Counter = field(default_factory=Counter)  # provider name -> billed calls
     stop_reason: str | None = None
     transient_streak: int = 0
     _last_beat: float = field(default_factory=time.monotonic)
@@ -87,6 +91,11 @@ class RunContext:
         self.tokens_in += usage.tokens_in
         self.tokens_out += usage.tokens_out
         self.cost_usd += usage.cost_usd
+        self.llm_calls += 1
+        self.tokens_reasoning += usage.tokens_reasoning
+        self.tokens_cached += usage.tokens_cached
+        if usage.provider is not None:
+            self.providers[usage.provider] += 1
 
     async def ask_llm(self, call: Awaitable[tuple[T, LLMUsage]]) -> tuple[T | None, LLMOutcome]:
         """Await one LLM call and keep the run's books: usage totals, the stop reason, and the transient streak

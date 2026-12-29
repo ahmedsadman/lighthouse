@@ -348,6 +348,26 @@ async def test_report_totals_include_expansion_usage(engine, session, fixed_now)
     assert (run.tokens_in, run.tokens_out, run.cost_usd) == (110, 25, pytest.approx(0.011))
 
 
+async def test_report_details_llm_breakdown(engine, session, fixed_now):
+    await add_user(session, "a@x", "approved", "Backend Engineer", [("DE", None)], llm_chip=False)
+    llm = FakeLLM(variants={"Backend Engineer": ["server engineer"]},
+                  var_usage=LLMUsage(10, 5, 0.001, tokens_reasoning=3, tokens_cached=0, provider="PrimaLabs"),
+                  cls_usage=LLMUsage(100, 20, 0.01, tokens_reasoning=0, tokens_cached=64, provider="Baidu"))
+    jobs = [BERLIN, raw("2", BERLIN.title, BERLIN.location, BERLIN.description + " second")]
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", jobs)])], llm)
+    assert report.details["llm"] == {
+        "calls": 3, "tokens_reasoning": 3, "tokens_cached": 128, "providers": {"Baidu": 2, "PrimaLabs": 1},
+    }
+    run = await session.get(Run, report.run_id)
+    await session.refresh(run)
+    assert run.details["llm"] == report.details["llm"]
+
+
+async def test_report_details_llm_is_zero_without_calls(engine, session, fixed_now):
+    report = await run_once(engine, session, [], FakeLLM())
+    assert report.details["llm"] == {"calls": 0, "tokens_reasoning": 0, "tokens_cached": 0, "providers": {}}
+
+
 async def test_word_counts_saved_only_for_chip_words(engine, session, fixed_now, users):
     session.add(TitleWordCount(word="obsolete", count=7))
     await session.commit()
@@ -833,6 +853,7 @@ async def test_schema_failure_usage_counted_in_totals(engine, session, fixed_now
     llm = FakeLLM(script=[LLMJobError("schema mismatch", usage=usage)])
     report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], llm)
     assert (report.tokens_in, report.tokens_out, report.cost_usd) == (300, 40, pytest.approx(0.002))
+    assert report.details["llm"]["calls"] == 1 and report.details["llm"]["providers"] == {}
     assert (await job_by_sid(session, "1")).cls_attempts == 1
 
 

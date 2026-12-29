@@ -107,6 +107,12 @@ async def _start(db: AsyncSession, ctx: stages.RunContext) -> None:
 
 def _report(ctx: stages.RunContext, status: str, error_summary: str | None) -> RunReport:
     funnel = {k: ctx.funnel[k] for k in stages.FUNNEL_KEYS} | {"users_with_new": len(ctx.users_with_new)}
+    llm = {
+        "calls": ctx.llm_calls,
+        "tokens_reasoning": ctx.tokens_reasoning,
+        "tokens_cached": ctx.tokens_cached,
+        "providers": dict(ctx.providers.most_common()),
+    }
     return RunReport(
         run_id=ctx.run_id,
         status=status,
@@ -115,7 +121,7 @@ def _report(ctx: stages.RunContext, status: str, error_summary: str | None) -> R
         tokens_in=ctx.tokens_in,
         tokens_out=ctx.tokens_out,
         cost_usd=ctx.cost_usd,
-        details={"funnel": funnel, "sources": ctx.sources, "boards": ctx.boards},
+        details={"funnel": funnel, "sources": ctx.sources, "boards": ctx.boards, "llm": llm},
         error_summary=error_summary,
     )
 
