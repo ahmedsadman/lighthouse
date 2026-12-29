@@ -203,6 +203,12 @@ WORLDWIDE_PHRASES: tuple[str, ...] = (
     "from wherever",
     "hire anywhere",
     "hire from anywhere",
+    "hire globally",
+    "hire worldwide",
+    "hire internationally",
+    "hiring globally",
+    "hiring worldwide",
+    "hiring internationally",
 )
 # Region names -> region tags of countries.json (`geo.REGIONS`).
 REGION_NAMES: dict[str, str] = {

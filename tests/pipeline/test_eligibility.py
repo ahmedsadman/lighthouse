@@ -387,6 +387,10 @@ def test_facts_worldwide_phrases_in_description(description):
     "Work from wherever suits you.",
     "We hire anywhere.",
     "We hire from anywhere.",
+    "This is a remote role. We hire globally and work across multiple countries and time zones.",
+    "We are hiring globally.",
+    "We hire worldwide.",
+    "We're hiring internationally for this role.",
 ])
 def test_facts_more_worldwide_phrases(description):
     assert facts(location="Ireland", description=description).worldwide
