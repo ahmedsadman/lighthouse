@@ -141,6 +141,24 @@ async def test_database_error_during_import_is_recorded_not_raised(session, fixe
     assert "ats_dataset_checked_at" not in await _state(session)  # retried next run
 
 
+async def test_failing_rollback_after_a_database_error_is_logged_not_raised(session, fixed_now, monkeypatch, caplog):
+    from sqlalchemy.exc import OperationalError
+
+    async def locked(db, rows):
+        raise OperationalError("INSERT INTO ats_boards ...", {}, Exception("database is locked"))
+
+    async def broken_rollback():
+        raise OperationalError("ROLLBACK", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr(boards, "import_ats", locked)
+    monkeypatch.setattr(session, "rollback", broken_rollback)
+    with respx.mock() as mock:
+        mock.get(URL).respond(200, content=CSV)
+        result = await refresh_dataset(session, URL, 30, fixed_now.now)
+    assert result["dataset"] == "error" and "database is locked" in result["dataset_error"]
+    assert "disk I/O error" in caplog.text
+
+
 async def test_merge_never_touches_manual_discovered_or_deactivated_rows(session, fixed_now):
     session.add_all([
         AtsBoard(ats="greenhouse", slug="stripe", origin="manual", host="eu", active=False),

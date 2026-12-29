@@ -95,7 +95,7 @@ async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: da
     """Download and merge the dataset when due. Returns the run's `details.boards` dataset fields.
 
     A failed download (network, non-200, unparseable) or a database error while merging is logged and reported,
-    never raised; the list is kept (a failed merge is rolled back).
+    never raised; the list is kept (a failed merge is rolled back; a rollback that fails too is only logged).
     """
     url = url.strip()
     if not url:
@@ -109,7 +109,10 @@ async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: da
             raise ValueError(f"HTTP {resp.status_code}")
         result = await apply_dataset(db, resp.content, now)
     except SQLAlchemyError as exc:
-        await db.rollback()
+        try:
+            await db.rollback()
+        except Exception as rollback_exc:  # the original error is what gets reported; never raise from here
+            log.warning("ATS dataset import: rollback failed: %s: %s", type(rollback_exc).__name__, rollback_exc)
         error = f"{type(exc).__name__}: {exc}"
         log.warning("ATS dataset import from %s failed: %s; keeping the current board list", url, error)
         return {"dataset": "error", "dataset_error": error[:500]}
