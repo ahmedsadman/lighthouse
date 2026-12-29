@@ -12,7 +12,9 @@ def test_defaults(monkeypatch):
     assert (s.poll_interval_hours, s.session_idle_minutes, s.retention_days, s.lookback_days) == (48, 30, 90, 60)
     assert s.database_url == "sqlite+aiosqlite:///data/lighthouse.db"
     assert s.himalayas_api_key == ""
-    assert s.openrouter_model == "openai/gpt-6-luna"
+    assert s.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
+    assert s.openrouter_reasoning == "off"
+    assert s.openrouter_provider_sort == "price"
     assert s.ats_dataset_url == "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
     assert s.ats_dataset_refresh_days == 30
     assert s.fetch_concurrency == 1
@@ -23,6 +25,36 @@ def test_fetch_concurrency_must_be_positive(monkeypatch):
     monkeypatch.setenv("FETCH_CONCURRENCY", "4")
     assert Settings(_env_file=None).fetch_concurrency == 4
     monkeypatch.setenv("FETCH_CONCURRENCY", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("value", ["off", "default", "minimal", "low", "medium", "high"])
+def test_openrouter_reasoning_accepts_known_values(monkeypatch, value):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("OPENROUTER_REASONING", value.upper())
+    assert Settings(_env_file=None).openrouter_reasoning == value
+
+
+@pytest.mark.parametrize("value", ["", "none", "max", "on"])
+def test_openrouter_reasoning_rejects_other_values(monkeypatch, value):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("OPENROUTER_REASONING", value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("value", ["price", "throughput", "latency", ""])
+def test_openrouter_provider_sort_accepts_known_values(monkeypatch, value):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("OPENROUTER_PROVIDER_SORT", value.title())
+    assert Settings(_env_file=None).openrouter_provider_sort == value
+
+
+@pytest.mark.parametrize("value", ["cheapest", "default", "speed"])
+def test_openrouter_provider_sort_rejects_other_values(monkeypatch, value):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("OPENROUTER_PROVIDER_SORT", value)
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
 
