@@ -60,7 +60,9 @@ The dataset makes no promise of future updates (its snapshot says "Verified on 2
 | Variable | Default | Purpose |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — (required) | Key for all LLM calls |
-| `OPENROUTER_MODEL` | `openai/gpt-6-luna` | Model for classification and title variants |
+| `OPENROUTER_MODEL` | `deepseek/deepseek-v4.1-flash-1214` | Model for classification and title variants |
+| `OPENROUTER_REASONING` | `off` | `off` disables the model's hidden thinking (billed as output); `default` leaves it to the model; `minimal`, `low`, `medium`, `high` request an effort level |
+| `OPENROUTER_PROVIDER_SORT` | `price` | OpenRouter provider routing: `price` (cheapest first), `throughput`, `latency`, or empty for OpenRouter's default balancing. Only providers that support strict JSON output are used |
 | `POLL_INTERVAL_HOURS` | 48 | Time between scheduled runs |
 | `SESSION_IDLE_MINUTES` | 30 | Session expiry after last activity |
 | `SECRET_KEY` | empty | Reserved; currently unused (sessions are opaque random tokens stored hashed in the database) |
@@ -80,27 +82,24 @@ Set a spending limit on the API key in the OpenRouter dashboard. Lighthouse only
 
 ## Model benchmark
 
-The default model was chosen by running `scripts/benchmark_models.py` on 43 hand-labelled real postings (`tests/fixtures/benchmark/postings.jsonl`) on 2026-12-28. Accuracy is the share of postings answered exactly right (work authorization is a set match on scope/value/kind; a failed call counts as wrong).
+The default setup was chosen by running `scripts/benchmark_models.py` on 43 hand-labelled real postings (`tests/fixtures/benchmark/postings.jsonl`). Accuracy is the share of postings answered exactly right (work authorization is a set match on scope/value/kind; a failed call counts as wrong).
 
-| model | errors | reloc | visa | mode | scope | auth | tok_in | tok_out | cost |
-|---|---|---|---|---|---|---|---|---|---|
-| mistralai/mistral-5-nano | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 95.3% | 71,008 | 60,953 | $0.0129 |
-| **openai/gpt-6-luna** | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 97.7% | 54,884 | 14,481 | $0.0140 |
-| qwen/qwen3.7-flash | 2 | 72.1% | 69.8% | 90.7% | 88.4% | 72.1% | 33,879 | 152,724 | $0.0209* |
-| anthropic/claude-haiku-5.5 | 0 | 100.0% | 100.0% | 100.0% | 97.7% | 97.7% | 132,330 | 22,882 | $0.0247 |
-| openai/gpt-oss-120b | 0 | 95.3% | 86.0% | 95.3% | 90.7% | 72.1% | 48,966 | 71,713 | $0.0251 |
-| deepseek/deepseek-v4.1-flash | 0 | 90.7% | 90.7% | 100.0% | 97.7% | 95.3% | 61,751 | 46,178 | $0.0324 |
+Final comparison (2026-12-29, cost as billed by OpenRouter):
 
-\* Lower bound: 2 failed calls report no usage.
+| setup | reloc | visa | mode | scope | auth | reasoning tok/job | $ per 1,000 jobs |
+|---|---|---|---|---|---|---|---|
+| **deepseek/deepseek-v4.1-flash-1214, reasoning off, provider sort price** | 97.7% | 100.0% | 100.0% | 97.7% | 97.7% | 0 | 0.026 |
+| deepseek/deepseek-v4.1-flash-1214, effort minimal (not honoured), provider sort price | 100.0% | 100.0% | 100.0% | 97.7% | 95.3% | 605 | 0.062 |
+| openai/gpt-6-luna, effort minimal, OpenAI flex tier | 100.0% | 100.0% | 100.0% | 97.7% | 95.3% | 91 | 0.143 |
 
-Selection rule (spec section 11): the cheapest model with 100% on relocation and visa sponsorship and the best work-authorization accuracy. mistral-5-nano is slightly cheaper but trails on work authorization (95.3% vs 97.7%), so the default is `openai/gpt-6-luna`.
+Why the settings matter more than the list price: DeepSeek V4.1 Flash is served by about 70 OpenRouter providers at very different prices, and OpenRouter's default routing spreads calls over pricier ones; with its thinking on, it also writes ~600 billed reasoning tokens per job. With default routing and reasoning, the same model cost $0.30 per 1,000 jobs. The cheapest providers often run quantized builds and prices can change, so re-run the benchmark if accuracy or cost drifts. Each run's admin details show the calls, reasoning tokens and providers used.
 
-At these token counts the cost is roughly $0.0140 / 43 x 1,000 = about $0.33 per 1,000 classified jobs.
+The first benchmark (2026-12-28, default routing and reasoning) compared six models; `openai/gpt-6-luna` and `anthropic/claude-haiku-5.5` were the most accurate, at about $0.33 and $0.57 per 1,000 jobs.
 
-To re-run (this spends real money and asks for confirmation first):
+To re-run (this spends real money and asks for confirmation first; `--reasoning` and `--provider-sort` default to the settings above):
 
 ```
-OPENROUTER_API_KEY=... uv run python scripts/benchmark_models.py --models openai/gpt-6-luna mistralai/mistral-5-nano
+OPENROUTER_API_KEY=... uv run python scripts/benchmark_models.py --models deepseek/deepseek-v4.1-flash-1214 openai/gpt-6-luna
 ```
 
 ## Reverse proxy and HTTPS

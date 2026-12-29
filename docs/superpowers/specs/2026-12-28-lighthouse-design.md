@@ -198,6 +198,9 @@ index:          dict[str, list[tuple[frozenset[str], owners]]]        # anchor w
 
 ## 10. Filtering rules
 
+> **Superseded in part (2026-12-29):** model, reasoning and provider routing, the compact answer format, requirement tags and the location-aware pre-filter are specified in `2026-12-29-cost-and-location-design.md`.
+
+
 ### 10.1 Keyword gate
 Pass if **either**:
 - **Relocation path:** broad dictionary of visa/relocation phrases (visa sponsorship, we sponsor, relocation package/assistance/support/bonus/allowance, relocate you, immigration support, work permit support, Blue Card, H-1B, skilled worker visa, highly skilled migrant, Critical Skills, Global Talent visa, moving costs, plus common non-English equivalents such as German "Visum"/"Umzugskosten", Dutch "kennismigrant"). Arbeitnow `arbeitnow_visa` jobs pass automatically.
@@ -231,6 +234,9 @@ Dictionary lives in one editable module. Negative phrases do **not** exclude at 
 Applied when rendering, so changes are instant. Shown if the job's stated YoE upper bound ≥ the user's setting ("3–5 years" with setting 5 → shown; "2+" → hidden; "5+" → shown). No stated YoE → always shown. No setting → no filter.
 
 ## 11. LLM
+
+> **Superseded in part (2026-12-29):** model, reasoning and provider routing, the compact answer format, requirement tags and the location-aware pre-filter are specified in `2026-12-29-cost-and-location-design.md`.
+
 
 - OpenRouter chat completions with structured output (JSON schema); usage accounting on to get exact cost per call.
 - **Classification output (job-level facts only):**
