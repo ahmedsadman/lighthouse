@@ -1,6 +1,10 @@
 """Benchmark OpenRouter models on the hand-labelled postings (spec 11).
 
     OPENROUTER_API_KEY=... uv run python scripts/benchmark_models.py --models <id...> [--limit N]
+        [--reasoning off|default|minimal|low|medium|high] [--provider-sort price|throughput|latency|""]
+
+--reasoning and --provider-sort default to the production settings (OPENROUTER_REASONING,
+OPENROUTER_PROVIDER_SORT), so the benchmark measures what the worker sends.
 
 This spends real money. It prints an estimate first and asks for confirmation unless --yes is given.
 """
@@ -14,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lighthouse.config import Settings, parse_provider_sort, parse_reasoning
 from lighthouse.pipeline.llm import Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError
 from lighthouse.sources.http import make_client
 
@@ -32,6 +37,8 @@ PRICES: dict[str, tuple[float, float]] = {
     "openai/gpt-oss-120b": (0.09, 0.36),
     "anthropic/claude-haiku-5.5": (0.10, 0.50),
     "openai/gpt-6-luna": (0.10, 0.50),
+    # 2026-12-29 production choice: cheapest provider's price (with --provider-sort price).
+    "deepseek/deepseek-v4.1-flash-1214": (0.02, 0.10),
 }
 CANDIDATES = tuple(PRICES)
 
@@ -146,12 +153,14 @@ async def run_model(model: str, postings: list[dict], client, concurrency: int =
     return res
 
 
-async def run_all(models: list[str], postings: list[dict], api_key: str, concurrency: int) -> list[ModelResult]:
+async def run_all(models: list[str], postings: list[dict], api_key: str, concurrency: int,
+                  reasoning: str = "off", provider_sort: str = "price") -> list[ModelResult]:
     results = []
     async with make_client() as http:
         for model in models:
             print(f"running {model} on {len(postings)} postings ...", flush=True)
-            results.append(await run_model(model, postings, LLMClient(api_key, model, http), concurrency))
+            client = LLMClient(api_key, model, http, reasoning=reasoning, provider_sort=provider_sort)
+            results.append(await run_model(model, postings, client, concurrency))
     return results
 
 
@@ -231,13 +240,32 @@ def load_postings(path: Path = POSTINGS_PATH) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def _arg_type(parse):
+    """Wrap a config validator for argparse so a bad value gets the validator's message."""
+
+    def convert(value: str) -> str:
+        try:
+            return parse(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+    return convert
+
+
 def main(argv: list[str] | None = None) -> int:
+    defaults = Settings.model_fields
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--models", nargs="+", required=True, help="OpenRouter model ids")
     ap.add_argument("--limit", type=int, help="only the first N postings")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--prices", nargs="*", default=[], metavar="MODEL=IN,OUT", help="USD per million tokens")
     ap.add_argument("--yes", action="store_true", help="skip the cost confirmation")
+    ap.add_argument("--reasoning", type=_arg_type(parse_reasoning), default=defaults["openrouter_reasoning"].default,
+                    help="off, default, minimal, low, medium or high (default: %(default)s, as OPENROUTER_REASONING)")
+    ap.add_argument("--provider-sort", type=_arg_type(parse_provider_sort),
+                    default=defaults["openrouter_provider_sort"].default,
+                    help='price, throughput, latency or "" for OpenRouter\'s default '
+                         "(default: %(default)s, as OPENROUTER_PROVIDER_SORT)")
     args = ap.parse_args(argv)
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -253,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     postings = load_postings()[: args.limit]
     est = estimate_cost(args.models, len(postings), prices)
     print(f"{len(postings)} postings x {len(args.models)} models (assuming ~{EST_TOKENS_IN} in / {EST_TOKENS_OUT} out tokens each)")
+    print(f"reasoning: {args.reasoning}, provider sort: {args.provider_sort or 'OpenRouter default'}")
     for m, c in est.per_model.items():
         print(f"  {m}: ~${c:.4f}")
     if est.unknown:
@@ -262,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         print("aborted.")
         return 1
 
-    results = asyncio.run(run_all(args.models, postings, api_key, args.concurrency))
+    results = asyncio.run(run_all(args.models, postings, api_key, args.concurrency, args.reasoning,
+                                  args.provider_sort))
     print()
     print(format_table(results))
     print(f"\nresults written to {write_results(results)}")

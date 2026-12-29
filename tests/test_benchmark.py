@@ -235,9 +235,13 @@ async def test_run_model_writes_results_json(tmp_path):
 
 # ---- estimate and CLI guard ----
 
-def test_builtin_prices_cover_six_spec_candidates():
-    assert len(bm.CANDIDATES) == 6
+def test_builtin_prices_cover_spec_candidates_and_production_default():
+    from lighthouse.config import Settings
+
+    assert len(bm.CANDIDATES) == 7  # six spec 11 candidates plus the 2026-12-29 choice
     assert set(bm.CANDIDATES) <= set(bm.PRICES)
+    assert bm.PRICES["deepseek/deepseek-v4.1-flash-1214"] == (0.02, 0.10)
+    assert Settings.model_fields["openrouter_model"].default in bm.PRICES
 
 
 def test_estimate_cost_uses_assumed_token_counts():
@@ -302,16 +306,25 @@ async def test_errors_mark_cost_as_lower_bound():
     assert "lower bound" not in bm.format_table([ok])
 
 
+class _Made(list):
+    """Models the fake LLMClient was built for, plus the (reasoning, provider_sort) each got."""
+
+    def __init__(self):
+        super().__init__()
+        self.routing: list[tuple[str, str]] = []
+
+
 def _install_fake_llm(monkeypatch, tmp_path, fail_first=False):
     postings = _postings()
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     monkeypatch.setattr(bm, "RESULTS_DIR", tmp_path / "results")
-    made = []
+    made = _Made()
 
     class Fake(FakeClient):
-        def __init__(self, api_key, model, http):
+        def __init__(self, api_key, model, http, *, reasoning, provider_sort):
             assert api_key == "sk-test"
             made.append(model)
+            made.routing.append((reasoning, provider_sort))
             super().__init__(postings, fail_ids=[postings[0]["id"]] if fail_first else ())
 
     monkeypatch.setattr(bm, "LLMClient", Fake)
@@ -387,3 +400,30 @@ def test_main_footer_marks_lower_bound_on_errors(monkeypatch, tmp_path, capsys):
     assert "lower bound" in capsys.readouterr().out
     (path,) = (tmp_path / "results").glob("benchmark-*.json")
     assert json.loads(path.read_text())["results"][0]["cost_is_lower_bound"] is True
+
+
+def test_main_routing_defaults_match_settings(monkeypatch, tmp_path):
+    from lighthouse.config import Settings
+
+    made = _install_fake_llm(monkeypatch, tmp_path)
+    assert bm.main(["--models", "a/one", "--limit", "1", "--yes"]) == 0
+    defaults = (Settings.model_fields["openrouter_reasoning"].default,
+                Settings.model_fields["openrouter_provider_sort"].default)
+    assert made.routing == [defaults] == [("off", "price")]
+
+
+def test_main_passes_reasoning_and_provider_sort(monkeypatch, tmp_path):
+    made = _install_fake_llm(monkeypatch, tmp_path)
+    args = ["--models", "a/one", "b/two", "--limit", "1", "--yes", "--reasoning", "Minimal", "--provider-sort", ""]
+    assert bm.main(args) == 0
+    assert made.routing == [("minimal", ""), ("minimal", "")]
+
+
+@pytest.mark.parametrize("flags", [["--reasoning", "max"], ["--provider-sort", "cheapest"]])
+def test_main_rejects_unknown_routing_values(monkeypatch, tmp_path, capsys, flags):
+    made = _install_fake_llm(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as info:
+        bm.main(["--models", "a/one", "--limit", "1", "--yes", *flags])
+    assert info.value.code == 2 and made == []
+    err = capsys.readouterr().err
+    assert flags[0] in err and "must be one of" in err
