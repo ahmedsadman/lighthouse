@@ -600,3 +600,12 @@ def test_keep_elastic_style_worldwide_remote():
     f = facts(location="Ireland", description="Our company is distributed by intention. We hire the best "
                                                "engineers we can find wherever they are. Remote role.")
     assert f.worldwide and location_keep(f, BD_DE)
+
+
+# ─── Review fixes ───────────────────────────────────────────────────────
+
+
+def test_dotted_capital_i_region_names_do_not_crash():
+    assert facts(title="Sales Manager MİDDLE EAST", location="Remote", description="x").regions == {"middle_east"}
+    f = facts(location="Paris, France", description="This role is remote across AFRİCA and ASİA.")
+    assert f.regions == {"africa", "asia"}

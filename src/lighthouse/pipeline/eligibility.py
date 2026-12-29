@@ -244,7 +244,14 @@ _REMOTE_WORD = re.compile("remote", re.IGNORECASE)
 
 
 def _regions_in(text: str) -> set[str]:
-    return {REGION_NAMES[" ".join(re.split(_SEP, m.group(0).lower()))] for m in _REGIONS.finditer(text)}
+    """Region tags named in the text. The case-insensitive match can be wider than `str.lower` (a Turkish dotted
+    "İ" matches "i" but lowercases to "i̇"), so the matched words are folded and unknown keys skipped."""
+    found = set()
+    for m in _REGIONS.finditer(text):
+        tag = REGION_NAMES.get(" ".join(re.split(_SEP, geo.fold(m.group(0)))))
+        if tag is not None:
+            found.add(tag)
+    return found
 
 
 @dataclass(frozen=True)
