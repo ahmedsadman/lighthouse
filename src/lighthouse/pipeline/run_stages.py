@@ -21,7 +21,7 @@ from lighthouse.models import (AtsBoard, Job, SearchLocation, SearchTitle, Title
 from lighthouse.pipeline.boards import add_discovered, discover, refresh_dataset
 from lighthouse.pipeline.closure import close_missing, record_board_result
 from lighthouse.pipeline.dedup import dedup_key
-from lighthouse.pipeline.eligibility import ClassifiedJob, UserProfile, evaluate, location_prefilter
+from lighthouse.pipeline.eligibility import ClassifiedJob, UserProfile, evaluate, location_facts, location_keep
 from lighthouse.pipeline.gate import gate_prepped, join_prepped, prep, remote_match
 from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError,
                                     LLMTransientError, LLMUsage)
@@ -520,7 +520,8 @@ async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
         if not remote:
             description = prep(c.description)
             remote = remote_match(join_prepped(title, prep(c.location or ""), description))
-        if not any(location_prefilter(c.location, remote, idx.profiles[u]) for u in c.users):
+        facts = location_facts(c.title, c.location, c.description if remote else None, remote)
+        if not any(location_keep(facts, idx.profiles[u]) for u in c.users):
             continue  # stays pending: a later run may have a user it fits
         if c.gate_status == "pending":
             if description is None:

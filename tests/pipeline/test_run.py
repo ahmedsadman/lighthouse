@@ -530,13 +530,22 @@ async def test_changed_job_nobody_wants_keeps_snapshot(engine, session, fixed_no
 
 
 async def test_remote_stated_only_in_description_passes_prefilter(engine, session, fixed_now, users):
-    job = raw("p1", "Backend Engineer", "Paris, France", "This role is fully remote.")
+    job = raw("p1", "Backend Engineer", "Paris, France", "This role is fully remote across EMEA.")
     remote = Classification(relocation_support=False, visa_sponsorship="not_mentioned", titles=["Backend Engineer"],
                             work_mode="remote", remote_scope=RemoteScope(type="worldwide"))
     llm = FakeLLM(script=[remote])
     report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [job])])], llm)
     assert llm.classified_titles == {"Backend Engineer"} and report.details["funnel"]["gate_passed"] == 1
     assert await user_jobs(session, users["A"]) == {"Backend Engineer"}
+
+
+async def test_remote_job_in_a_foreign_country_is_not_classified(engine, session, fixed_now, users):
+    job = raw("p2", "Backend Engineer", "San Francisco, CA", "This role is fully remote.")
+    llm = FakeLLM()
+    report = await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [job])])], llm)
+    assert llm.calls == 0 and report.details["funnel"]["gate_passed"] == 0
+    stored = await job_by_sid(session, "p2")
+    assert (stored.gate_status, stored.cls_status) == ("pending", "pending")  # a later user may fit it
 
 
 async def test_crash_mid_classify_keeps_delivered_rows(engine, session, fixed_now, users):

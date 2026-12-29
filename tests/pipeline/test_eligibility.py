@@ -7,14 +7,20 @@ from lighthouse.pipeline.eligibility import (
     Eligibility,
     UserProfile,
     authorized,
+    LocationFacts,
     evaluate,
-    location_prefilter,
+    location_facts,
+    location_keep,
     remote_label,
 )
 
 AT = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
 U = UserProfile(1, "BD", "Asia/Dhaka", frozenset({"BD"}), (("DE", "Berlin"), ("NL", None)))
 EU_REQ = [{"scope": "bloc", "value": "eu", "kind": "existing_work_authorization"}]
+
+
+def location_prefilter(location, looks_remote, user, title="", description=""):
+    return location_keep(location_facts(title, location, description, looks_remote), user)
 
 
 def job(**kw):
@@ -183,7 +189,7 @@ def test_prefilter():
     assert location_prefilter("Berlin, Germany", False, U)
     assert location_prefilter(None, False, U)
     assert location_prefilter("", False, U)
-    assert location_prefilter("Paris, France", True, U)
+    assert not location_prefilter("Paris, France", True, U)  # remote, but neither residence nor target
     assert not location_prefilter("Paris, France", False, U)
     assert location_prefilter("Deutschland", False, U)
     assert location_prefilter("Amsterdam, Netherlands", False, U)
@@ -265,8 +271,9 @@ def test_prefilter_two_letter_aliases_are_case_sensitive():
     assert not location_prefilter("Boston, US", False, DE_ONLY)
 
 
-def test_prefilter_remote_still_passes():
-    assert location_prefilter("Paris, France", True, DE_ONLY)
+def test_prefilter_remote_needs_residence_target_or_wide_scope():
+    assert not location_prefilter("Paris, France", True, DE_ONLY)
+    assert location_prefilter("Dhaka, Bangladesh", True, DE_ONLY)  # residence
 
 
 def test_prefilter_target_city_mentioned_with_other_country():
@@ -321,3 +328,199 @@ def test_relocation_different_city_still_hidden():
     u = UserProfile(31, "BD", None, frozenset(), (("DE", "Munich"),))
     j = job(locations=[{"city": "Frankfurt am Main", "country": "DE"}], relocation_support=True)
     assert evaluate(j, u, AT) is None
+
+
+# ─── Location facts (computed once per candidate) ───────────────────────
+
+
+def facts(title="", location="", description="", looks_remote=True) -> LocationFacts:
+    return location_facts(title, location, description, looks_remote)
+
+
+def test_facts_countries_from_location():
+    assert facts(location="San Francisco, CA").countries == {"US"}
+    assert facts(location="Remote").countries == frozenset()
+    assert facts(location=None).countries == frozenset()
+
+
+@pytest.mark.parametrize("title, location", [
+    ("Backend Engineer", "Worldwide"),
+    ("Backend Engineer", "Remote - Anywhere"),
+    ("Backend Engineer (Global)", "Remote"),
+    ("Backend Engineer", "Remote, globally"),
+    ("International Sales Engineer", "Remote"),
+    ("Backend Engineer", "Any location"),
+])
+def test_facts_worldwide_words_in_title_or_location(title, location):
+    assert facts(title, location).worldwide
+
+
+@pytest.mark.parametrize("description", [
+    "You can work from anywhere.",
+    "Live anywhere in the world.",
+    "This position is remote worldwide.",
+    "The role is Remote-Globally.",
+    "We hire remote anywhere.",
+    "It is a worldwide remote role.",
+    "A globally remote team.",
+    "We are a fully-distributed company.",
+    "This job is location independent.",
+    "Hiring regardless of your location.",
+    "Hiring regardless of location.",
+    "Apply from any country.",
+    "Work from any location.",
+    "Work in any time zone.",
+    "Join from any timezone.",
+])
+def test_facts_worldwide_phrases_in_description(description):
+    assert facts(description=description).worldwide
+
+
+@pytest.mark.parametrize("description", [
+    "We are a global leader in payments. This role is remote.",
+    "This role is 100% remote.",
+    "This role is fully remote.",
+    "International customers love us; the role is remote.",
+])
+def test_facts_not_worldwide(description):
+    assert not facts(location="Remote", description=description).worldwide
+
+
+def test_facts_description_ignored_for_onsite_jobs():
+    f = facts(location="Paris, France", description="Work from anywhere. Remote within Europe.", looks_remote=False)
+    assert not f.worldwide and f.regions == frozenset() and not f.utc_offset
+
+
+@pytest.mark.parametrize("text, regions", [
+    ("Remote (EMEA)", {"emea"}),
+    ("Remote - Europe", {"europe"}),
+    ("Remote, EU", {"eu"}),
+    ("Remote EEA / Schengen", {"eea", "schengen"}),
+    ("Remote - LATAM", {"latin_america"}),
+    ("Remote - Latin America", {"latin_america"}),
+    ("Remote - South America", {"latin_america"}),
+    ("Remote - APAC", {"apac"}),
+    ("Remote - Asia-Pacific", {"apac"}),
+    ("Remote - Asia Pacific", {"apac"}),
+    ("Remote - Asia", {"asia"}),
+    ("Remote - MENA", {"middle_east"}),
+    ("Remote - Middle East", {"middle_east"}),
+    ("Remote - Africa", {"africa"}),
+    ("Remote - ANZ", {"oceania"}),
+    ("Remote - Oceania", {"oceania"}),
+    ("Remote - North America", {"north_america"}),
+    ("Remote - Americas", {"americas"}),
+    ("Remote - US", set()),
+])
+def test_facts_regions_in_location(text, regions):
+    assert facts(location=text).regions == regions
+
+
+def test_facts_regions_in_title():
+    assert facts(title="Backend Engineer (Remote, EMEA)", location="Remote").regions == {"emea"}
+
+
+def test_facts_region_counts_only_in_a_remote_sentence():
+    f = facts(location="Remote", description="Our HQ is in Europe. This role is remote across APAC.\nPerks!")
+    assert f.regions == {"apac"}
+    assert facts(location="Remote", description="We sell across Europe.\nThe job is remote.").regions == set()
+    assert facts(location="Remote", description="- Remote\n- Europe").regions == set()  # list items split
+
+
+def test_facts_utc_offset():
+    assert facts(location="Remote (UTC+2)").utc_offset
+    assert facts(location="Remote, GMT-5").utc_offset
+    assert facts(location="Remote", description="Remote, overlapping UTC−3 to UTC+1 hours.").utc_offset
+    assert not facts(location="Remote", description="Remote role. Meetings at 9am UTC+1.").utc_offset
+    assert not facts(location="Remote (UTC)").utc_offset  # no offset
+
+
+# ─── Per-user keep rule ─────────────────────────────────────────────────
+
+BD_DE = UserProfile(40, "BD", None, frozenset({"BD"}), (("DE", None),))
+BD_JP = UserProfile(41, "BD", None, frozenset({"BD"}), (("JP", None),))
+DE_RESIDENT = UserProfile(42, "DE", None, frozenset({"DE"}), (("JP", None),))
+NO_RESIDENCE = UserProfile(43, None, None, frozenset(), (("JP", None),))
+
+
+@pytest.mark.parametrize("location, user, kept", [
+    ("San Francisco, CA", BD_DE, False),
+    ("Remote - Germany", BD_DE, True),
+    ("Remote (EMEA)", DE_RESIDENT, True),
+    ("Remote (EMEA)", BD_DE, True),
+    ("Remote (EMEA)", BD_JP, False),
+    ("Remote (APAC)", BD_JP, True),
+    ("Remote", BD_JP, True),
+    ("Remote", BD_DE, True),
+    ("Dhaka, Bangladesh", BD_JP, True),  # residence
+    ("Remote, IN", BD_JP, False),
+    ("Remote - Worldwide", BD_JP, True),
+    ("Remote (UTC+2)", BD_JP, True),
+    ("San Francisco, CA", NO_RESIDENCE, True),  # unknown residence: cannot exclude
+])
+def test_keep_remote(location, user, kept):
+    assert location_keep(facts(location=location), user) is kept
+
+
+def test_keep_remote_region_from_description_only_adds():
+    f = facts(location="Paris, France", description="This role is fully remote across EMEA.")
+    assert location_keep(f, BD_DE)
+    assert not location_keep(f, BD_JP)
+    # description regions never reject a job whose location is unknown
+    assert location_keep(facts(location="Remote", description="Remote within Europe."), BD_JP)
+
+
+def test_keep_remote_worldwide_phrase_in_description():
+    f = facts(location="San Francisco, CA", description="Work from anywhere in the world.")
+    assert location_keep(f, BD_JP)
+
+
+def test_keep_remote_target_city_named():
+    u = UserProfile(44, "BD", None, frozenset(), (("DE", "Munich"),))
+    assert location_keep(facts(location="Remote: München or Zürich, Switzerland"), u)
+
+
+@pytest.mark.parametrize("location, user, kept", [
+    ("London", GB_ONLY, True),
+    ("Berlin, DE", US_ONLY, False),
+    ("Dhaka, Bangladesh", DE_ONLY, False),  # residence does not count for onsite jobs
+    ("Remote (EMEA)", BD_DE, True),  # no country named: unknown
+    ("Berlin, Germany", DE_ONLY, True),
+])
+def test_keep_onsite(location, user, kept):
+    assert location_keep(facts(location=location, looks_remote=False), user) is kept
+
+
+def test_keep_onsite_ignores_worldwide_and_regions():
+    f = facts(title="Global Account Executive", location="Paris, France (EMEA)", looks_remote=False)
+    assert not location_keep(f, DE_RESIDENT)
+
+
+# ─── Remote "unspecified" scope with stated foreign countries (spec 6) ──
+
+
+def test_unspecified_scope_with_only_foreign_locations_is_hidden():
+    j = remote_job("unspecified", [], locations=[{"city": "San Francisco", "country": "US"}])
+    assert remote_label(j, U, AT) is None
+    assert evaluate(j, U, AT) is None
+
+
+def test_unspecified_scope_with_residence_or_target_location_is_kept():
+    residence = remote_job("unspecified", [], locations=[{"city": None, "country": "US"}, {"city": None,
+                                                                                         "country": "BD"}])
+    assert remote_label(residence, U, AT) == "unspecified"
+    target = remote_job("unspecified", [], locations=[{"city": "Berlin", "country": "de"}])
+    assert remote_label(target, U, AT) == "unspecified"
+
+
+def test_unspecified_scope_without_countries_or_residence_is_unchanged():
+    assert remote_label(remote_job("unspecified", [], locations=[{"city": "Somewhere", "country": None}]), U,
+                        AT) == "unspecified"
+    bare = UserProfile(45, None, None, frozenset(), (("DE", None),))
+    j = remote_job("unspecified", [], locations=[{"city": "San Francisco", "country": "US"}])
+    assert remote_label(j, bare, AT) == "unspecified"
+
+
+def test_other_scopes_ignore_locations():
+    j = remote_job("worldwide", [], locations=[{"city": "San Francisco", "country": "US"}])
+    assert remote_label(j, U, AT) == "worldwide"

@@ -1,7 +1,9 @@
 """Per-user eligibility rules (spec section 10.3). Pure logic, no I/O."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from typing import Literal
 
 from lighthouse.matching import geo
@@ -79,13 +81,24 @@ def _timezone_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str:
     return "your_region" if any(lo <= offset <= hi for lo, hi in pairs) else ""
 
 
+def _unspecified_label(job: ClassifiedJob, user: UserProfile) -> str | None:
+    """"unspecified", or None when the stated locations name countries and none of them is the residence or a
+    target (spec 6). Unknown residence: cannot exclude."""
+    residence = geo.norm_country(user.residence_country)
+    named = {c for loc in job.locations if geo.is_country(c := geo.norm_country(loc.get("country")))}
+    if not residence or not named:
+        return "unspecified"
+    wanted = {residence} | {geo.norm_country(country) for country, _ in user.targets}
+    return "unspecified" if named & wanted else None
+
+
 def remote_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str | None:
     """worldwide / your_region / unspecified, or None when the user is excluded."""
     scope = job.remote_scope_type
     if scope == "worldwide":
         return "worldwide"
     if scope not in ("countries", "regions", "timezones"):
-        return "unspecified"
+        return _unspecified_label(job, user)
     if scope == "timezones":
         return _timezone_label(job, user, at) or None
     residence = geo.norm_country(user.residence_country)
@@ -145,14 +158,144 @@ def evaluate(job: ClassifiedJob, user: UserProfile, at: datetime) -> Eligibility
     return None
 
 
-def location_prefilter(location_raw: str | None, looks_remote: bool, user: UserProfile) -> bool:
-    """Cheap pre-LLM check, loose on purpose (doubt -> keep). Rejects a non-remote job only when its location
-    names at least one known country, none of them a user target, and no target city is mentioned."""
-    if looks_remote or not location_raw or not location_raw.strip():
-        return True
-    named = geo.countries_in(location_raw)
-    if not named or named & {geo.norm_country(country) for country, _ in user.targets}:
-        return True
+# ─── Location pre-filter (spec 5): facts once per candidate, then a cheap check per user ──
+
+# Word separators inside a phrase: spaces, hyphens and Unicode dashes ("Asia-Pacific", "fully-distributed").
+_SEP = r"[\s‐-―−-]+"
+
+
+def _alternation(phrases: tuple[str, ...]) -> str:
+    """Whole-word alternation of the phrases, longest first; a space in a phrase matches any `_SEP`."""
+    ordered = sorted(phrases, key=len, reverse=True)
+    return "|".join(_SEP.join(re.escape(w) for w in p.split()) for p in ordered)
+
+
+def _words(phrases: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w)(?:{_alternation(phrases)})(?!\w)", re.IGNORECASE)
+
+
+# In the title or location: the job can be done from anywhere.
+WORLDWIDE_WORDS: tuple[str, ...] = ("worldwide", "anywhere", "global", "globally", "international", "any location")
+# In the description: a remote-scope phrase meaning anywhere ("global leader" or "fully remote" do not count).
+WORLDWIDE_PHRASES: tuple[str, ...] = (
+    "work from anywhere",
+    "anywhere in the world",
+    "remote worldwide",
+    "remote globally",
+    "remote anywhere",
+    "worldwide remote",
+    "globally remote",
+    "fully distributed",
+    "location independent",
+    "regardless of location",
+    "regardless of your location",
+    "from any country",
+    "from any location",
+    "in any time zone",
+    "in any timezone",
+    "from any time zone",
+    "from any timezone",
+)
+# Region names -> region tags of countries.json (`geo.REGIONS`).
+REGION_NAMES: dict[str, str] = {
+    "europe": "europe",
+    "eu": "eu",
+    "european union": "eu",
+    "eea": "eea",
+    "european economic area": "eea",
+    "schengen": "schengen",
+    "emea": "emea",
+    "americas": "americas",
+    "north america": "north_america",
+    "latam": "latin_america",
+    "latin america": "latin_america",
+    "south america": "latin_america",
+    "apac": "apac",
+    "asia pacific": "apac",
+    "asia": "asia",
+    "middle east": "middle_east",
+    "mena": "middle_east",
+    "africa": "africa",
+    "oceania": "oceania",
+    "anz": "oceania",
+}
+
+_WORLDWIDE_WORDS = _words(WORLDWIDE_WORDS)
+_WORLDWIDE_PHRASES = _words(WORLDWIDE_PHRASES)
+_REGIONS = _words(tuple(REGION_NAMES))
+_UTC_OFFSET = re.compile(r"(?<!\w)(?:utc|gmt) ?[+±‐-―−-] ?\d", re.IGNORECASE)
+_REGION_OR_OFFSET = re.compile(f"{_REGIONS.pattern}|{_UTC_OFFSET.pattern}", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.!?;](?=\s)|\n")
+_REMOTE_WORD = re.compile("remote", re.IGNORECASE)
+
+
+def _regions_in(text: str) -> set[str]:
+    return {REGION_NAMES[" ".join(re.split(_SEP, m.group(0).lower()))] for m in _REGIONS.finditer(text)}
+
+
+@dataclass(frozen=True)
+class LocationFacts:
+    """What a candidate says about where it can be done. Built once per candidate by `location_facts`."""
+
+    countries: frozenset[str]  # `geo.location_countries` of the location; empty = unknown
+    looks_remote: bool
+    worldwide: bool = False
+    regions: frozenset[str] = frozenset()  # region tags named in the title/location or a remote sentence
+    utc_offset: bool = False  # an explicit UTC/GMT offset in the title/location or a remote sentence
+    region_named: bool = False  # a region is named in the title or location itself
+    location: str = ""  # folded location, for target city mentions
+
+
+def location_facts(title: str | None, location_raw: str | None, description: str | None,
+                   looks_remote: bool) -> LocationFacts:
+    """Facts for `location_keep`. Only remote-looking jobs need the worldwide/region/offset facts, so only they
+    have their title and description scanned; in the description, regions and offsets count only in a sentence
+    (or list item) that says "remote"."""
+    countries = geo.location_countries(location_raw)
+    location = geo.fold(location_raw or "")
+    if not looks_remote:
+        return LocationFacts(countries, False, location=location)
+    head = f"{title or ''}\n{location_raw or ''}"
+    worldwide = _WORLDWIDE_WORDS.search(head) is not None
+    named = _regions_in(head)
+    regions = set(named)
+    offset = _UTC_OFFSET.search(head) is not None
+    if description:
+        worldwide = worldwide or _WORLDWIDE_PHRASES.search(description) is not None
+        if _REGION_OR_OFFSET.search(description):  # most descriptions name none: skip the sentence split
+            for sentence in _SENTENCE_END.split(description):
+                if _REMOTE_WORD.search(sentence):
+                    regions |= _regions_in(sentence)
+                    offset = offset or _UTC_OFFSET.search(sentence) is not None
+    return LocationFacts(countries, True, worldwide, frozenset(regions), offset, bool(named), location)
+
+
+def _target_city_named(location: str, user: UserProfile) -> bool:
     cities = [v for _, city in user.targets if city for v in geo.city_variants(city)]
     pattern = geo.name_pattern(cities)
-    return bool(pattern and pattern.search(geo.fold(location_raw)))
+    return bool(location and pattern and pattern.search(location))
+
+
+@lru_cache(maxsize=1024)
+def _user_regions(user: UserProfile) -> frozenset[str]:
+    """Region tags of the residence and of every target country."""
+    countries = [user.residence_country or "", *(country for country, _ in user.targets)]
+    return frozenset().union(*(geo.regions_of(geo.norm_country(c)) for c in countries))
+
+
+def location_keep(facts: LocationFacts, user: UserProfile) -> bool:
+    """Cheap pre-LLM check, loose on purpose (doubt -> keep). A job whose location names no known country (nor,
+    for a remote job, a region) is kept. A target city named keeps any job; otherwise an onsite/hybrid job needs
+    a target country, and a remote job a target or residence country, a worldwide scope, a region of the
+    residence or a target country, or a stated UTC offset. Unknown residence keeps every remote job."""
+    if not facts.countries and not (facts.looks_remote and facts.region_named):
+        return True
+    targets = {geo.norm_country(country) for country, _ in user.targets}
+    if facts.countries & targets or _target_city_named(facts.location, user):
+        return True
+    if not facts.looks_remote:
+        return False
+    residence = geo.norm_country(user.residence_country)
+    if not residence or residence in facts.countries or facts.worldwide or facts.utc_offset:
+        return True
+    return bool(facts.regions & _user_regions(user))
