@@ -1,12 +1,15 @@
 """Outbound HTTP for the sources: one client per run, per-host pacing and limits, and 429/503 retries.
 
-Every GET goes through `get_response`, which
+Every GET goes through `get_response` (body read in full) or `stream_response` (body left to the caller), which
 - waits for its turn on the host (`RateControl`: a minimum interval between request starts to the same host,
   doubled when a request's first attempt gets HTTP 429 (its retries do not compound it) up to MAX_INTERVAL
   and decayed slowly back after successful responses),
 - holds one of the host's DEFAULT_PER_HOST concurrent slots while the request runs,
 - on HTTP 429 or 503 waits `Retry-After` (seconds or HTTP date, capped) or an exponential backoff with jitter,
   and retries up to MAX_RETRIES times before returning the error response.
+
+`stream_response` keeps the host slot until the caller has finished streaming the body (as `get_response` does
+while it reads it), so big board responses are parsed in chunks instead of being held whole in memory.
 
 Pacing state lives on the run's client, so a host slowed down by 429s stays slow for the rest of the run.
 Sleep, clock and jitter are injectable (`make_client(rate=RateControl(...))`) so tests never wait.
@@ -18,7 +21,8 @@ import math
 import random
 import time
 import weakref
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -150,6 +154,27 @@ class RateControl:
                       attempt, self.retries, wait, self.interval(host))
             await self.sleep(wait)
 
+    @asynccontextmanager
+    async def stream(
+        self, client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
+    ) -> AsyncIterator[httpx.Response]:
+        """`get` with the body left unread: yields the open response, holding the host slot until the caller
+        leaves the block (the response is closed then). Retried 429/503 bodies are read and closed first."""
+        attempt = 0
+        while True:
+            await self.wait_turn(host)
+            async with host_limiter(host), client.stream("GET", url, headers=headers) as resp:
+                self.observe(host, resp.status_code, retry=attempt > 0)
+                if resp.status_code not in RETRY_STATUSES or attempt >= self.retries:
+                    yield resp
+                    return
+                await resp.aread()  # small error body; drained so the connection can be reused
+                wait = self.retry_wait(resp, attempt)
+            attempt += 1
+            log.debug("%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)", host, resp.status_code,
+                      attempt, self.retries, wait, self.interval(host))
+            await self.sleep(wait)
+
 
 _rates: "weakref.WeakKeyDictionary[httpx.AsyncClient, RateControl]" = weakref.WeakKeyDictionary()
 
@@ -187,6 +212,18 @@ async def get_response(
     failure.
     """
     return await rate_control(client).get(client, host, url, headers)
+
+
+def stream_response(
+    client: httpx.AsyncClient, host: str, url: str, headers: dict[str, str] | None = None
+) -> AbstractAsyncContextManager[httpx.Response]:
+    """Paced streaming GET under the per-host limit, retrying 429/503 like `get_response`.
+
+    `async with stream_response(...) as resp:` gives the last response (possibly still 429/503) with its body
+    unread; the host slot is held and the response stays open until the block ends. Raises httpx.HTTPError on
+    transport failure (also while the body is streamed).
+    """
+    return rate_control(client).stream(client, host, url, headers)
 
 
 def json_body(resp: httpx.Response) -> tuple[int, object | None]:

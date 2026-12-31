@@ -8,7 +8,14 @@ import pytest
 import respx
 
 from lighthouse.sources import http
-from lighthouse.sources.http import RateControl, get_response, make_client, retry_after_seconds
+from lighthouse.sources.http import (
+    RateControl,
+    get_response,
+    host_limiter,
+    make_client,
+    retry_after_seconds,
+    stream_response,
+)
 
 URL = "https://api.example.com/x"
 HOST = "api.example.com"
@@ -184,3 +191,109 @@ async def test_clients_without_explicit_rate_control_get_their_own():
     async with make_client() as a, make_client() as b:
         assert http.rate_control(a) is http.rate_control(a)
         assert http.rate_control(a) is not http.rate_control(b)
+
+
+# ─── Streaming ──────────────────────────────────────────────────────────
+
+
+class TrackedBody:
+    """Async response body that records whether it was read to the end and whether it was closed."""
+
+    def __init__(self, data: bytes = b"err"):
+        self.data, self.read, self.closed = data, False, False
+
+    async def __aiter__(self):
+        yield self.data
+        self.read = True
+
+    async def aclose(self):
+        self.closed = True
+
+
+async def test_stream_response_yields_an_unread_200_and_closes_it_afterwards():
+    t = FakeTime()
+    with respx.mock() as mock:
+        mock.get(URL).respond(200, content=b'{"a": 1}')
+        async with make_client(rate=rate(t)) as client:
+            async with stream_response(client, HOST, URL) as resp:
+                assert resp.status_code == 200
+                assert not resp.is_stream_consumed  # the body is left to the caller
+                body = b"".join([c async for c in resp.aiter_bytes()])
+            assert body == b'{"a": 1}' and resp.is_closed
+
+
+async def test_stream_response_holds_the_host_slot_while_the_body_is_streamed():
+    with respx.mock() as mock:
+        mock.get(URL).respond(200, content=b"x")
+        async with make_client(rate=rate(FakeTime())) as client:
+            async with stream_response(client, HOST, URL):
+                sem = host_limiter(HOST)
+                for _ in range(http.DEFAULT_PER_HOST - 1):
+                    await sem.acquire()
+                assert sem.locked()  # one slot is still ours
+                for _ in range(http.DEFAULT_PER_HOST - 1):
+                    sem.release()
+            assert not host_limiter(HOST).locked()
+
+
+async def test_stream_response_retries_429_after_retry_after_and_drains_the_error_body():
+    t = FakeTime()
+    err = TrackedBody()
+    with respx.mock() as mock:
+        route = mock.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "3"}, content=err),
+                                                httpx.Response(200, content=b"ok")])
+        async with make_client(rate=rate(t)) as client:
+            async with stream_response(client, HOST, URL) as resp:
+                assert resp.status_code == 200 and await resp.aread() == b"ok"
+    assert route.call_count == 2 and t.sleeps == [3.0]
+    assert err.read  # the error body was consumed (and so released) before the retry
+
+
+async def test_stream_response_returns_the_last_error_after_the_retries_with_backoff():
+    t = FakeTime()
+    with respx.mock() as mock:
+        route = mock.get(URL).mock(side_effect=[httpx.Response(503)] * 4)
+        async with make_client(rate=rate(t)) as client:
+            async with stream_response(client, HOST, URL) as resp:
+                assert resp.status_code == 503
+    assert route.call_count == 4 and t.sleeps == [2.0, 4.0, 8.0]
+
+
+@pytest.mark.parametrize("status", [404, 410, 500])
+async def test_stream_response_does_not_retry_other_statuses(status):
+    t = FakeTime()
+    with respx.mock() as mock:
+        route = mock.get(URL).respond(status)
+        async with make_client(rate=rate(t)) as client:
+            async with stream_response(client, HOST, URL) as resp:
+                assert resp.status_code == status
+    assert route.call_count == 1 and t.sleeps == []
+
+
+async def test_stream_response_paces_and_slows_down_like_get():
+    t = FakeTime()
+    rc = rate(t)
+    with respx.mock() as mock:
+        route = mock.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "0"})] * 4)
+        async with make_client(rate=rc) as client:
+            async with stream_response(client, HOST, URL) as resp:
+                assert resp.status_code == 429
+            assert route.call_count == 4
+            assert rc.interval(HOST) == 2 * http.MIN_INTERVAL  # slowed once, retries do not compound it
+            route.side_effect = None
+            route.respond(200)
+            t.now += 10
+            async with stream_response(client, HOST, URL):
+                pass
+            async with stream_response(client, HOST, URL):
+                pass
+    assert t.sleeps[-1] == pytest.approx(2 * http.MIN_INTERVAL * http.DECAY)  # paced at the decayed interval
+
+
+async def test_stream_response_transport_errors_raise():
+    with respx.mock() as mock:
+        mock.get(URL).mock(side_effect=httpx.ConnectError("boom"))
+        async with make_client(rate=rate(FakeTime())) as client:
+            with pytest.raises(httpx.ConnectError):
+                async with stream_response(client, HOST, URL):
+                    pass
