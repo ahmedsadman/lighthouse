@@ -21,6 +21,8 @@ docker compose up -d --build
 docker compose exec web python -m lighthouse.cli create-admin you@example.com
 ```
 
+Shortcuts for the common commands are in the `Makefile`: `make dev` builds and starts the containers, `make logs`, `make down`, `make backup`, `make create-admin EMAIL=...`; run `make` to list them all.
+
 The UI is at <http://localhost:8000> (the port is published on 127.0.0.1 only by default; see below). `web` applies database migrations on start; `worker` refuses to run until the database is at the latest migration.
 
 The database lives in the named Docker volume `lighthouse-data` (mounted at `/app/data` in both containers), which survives `docker compose down`; `docker compose down -v` deletes it. To back it up, take a consistent SQLite snapshot:
