@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 
 import httpx
@@ -11,13 +12,14 @@ from lighthouse.sources.base import (
     clean_posted_at,
     fetch_boards,
     html_to_text,
-    parse_board,
     slug_company,
     str_or_none,
+    stream_board,
 )
-from lighthouse.sources.http import get_response
+from lighthouse.sources.http import stream_response
 
 HOSTS = {"global": "api.lever.co", "eu": "api.eu.lever.co"}
+ITEMS = "item"  # ijson prefix of the job array: the body is a top-level array
 
 
 def _epoch_ms(value: object, now: datetime) -> datetime | None:
@@ -37,25 +39,23 @@ class LeverSource:
 
     async def _fetch_board(self, ctx: FetchContext, board: BoardRef) -> FetchBatch:
         host_key = "eu" if board.host == "eu" else "global"
-        detected: str | None = None
-        resp = await self._get(ctx, board, host_key)
-        if resp.status_code == 404 and host_key == "global":
-            resp = await self._get(ctx, board, "eu")
-            if resp.status_code == 200:  # a 200 with invalid JSON still raises (in parse_board)
-                detected = "eu"
-        return await parse_board(
-            self.name,
-            board,
-            resp,
-            lambda b: b if isinstance(b, list) else None,
-            lambda item: self._parse(item, board, ctx),
-            detected_host=detected,
-        )
+        async with self._get(ctx, board, host_key) as resp:
+            if not (resp.status_code == 404 and host_key == "global"):
+                return await self._batch(ctx, board, resp)
+        # Unknown on the global host: the board may live on the EU host. A 200 there records it (closure only
+        # applies `detected_host` from complete batches, so a 200 with a broken body changes nothing).
+        async with self._get(ctx, board, "eu") as resp:
+            return await self._batch(ctx, board, resp, detected="eu" if resp.status_code == 200 else None)
+
+    async def _batch(
+        self, ctx: FetchContext, board: BoardRef, resp: httpx.Response, detected: str | None = None
+    ) -> FetchBatch:
+        return await stream_board(self.name, board, resp, ITEMS, lambda item: self._parse(item, board, ctx), detected)
 
     @staticmethod
-    async def _get(ctx: FetchContext, board: BoardRef, host_key: str) -> httpx.Response:
+    def _get(ctx: FetchContext, board: BoardRef, host_key: str) -> AbstractAsyncContextManager[httpx.Response]:
         host = HOSTS[host_key]
-        return await get_response(ctx.http, host, f"https://{host}/v0/postings/{board.slug}?mode=json")
+        return stream_response(ctx.http, host, f"https://{host}/v0/postings/{board.slug}?mode=json")
 
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):

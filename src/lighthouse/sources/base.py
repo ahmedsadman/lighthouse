@@ -1,6 +1,7 @@
 """Source framework: shared job/batch types, HTML cleanup and lookback filtering."""
 
 import asyncio
+import gc
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -8,11 +9,18 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import httpx
+import ijson
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
-from lighthouse.sources.http import json_body
-
 log = logging.getLogger(__name__)
+
+try:
+    _ijson = ijson.get_backend("yajl2_c")  # C parser: an order of magnitude faster than the pure-Python one
+except ImportError:  # wheel without the C extension
+    _ijson = ijson
+
+STREAM_CHUNK = 64 * 1024  # decoded bytes parsed per step; bounds the raw body held at once
+GC_AFTER_BYTES = 5 * 1024 * 1024  # a board body above this triggers gc.collect() once its batch is built
 
 # Arbeitnow's visa-sponsorship feed tags its jobs with this; gate and eligibility treat it as sponsorship.
 ARBEITNOW_VISA_TAG = "arbeitnow_visa"
@@ -44,6 +52,7 @@ class FetchBatch:
     error: str | None = None
     status: int | None = None
     detected_host: str | None = None
+    body_bytes: int = 0  # decoded response bytes streamed for this batch (drives the GC after big boards)
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,38 @@ def str_or_none(value: object) -> str | None:
     return None
 
 
+class _BoardJobs:
+    """Collects one board's parsed items: unparseable items (None or raising) are counted, duplicates keep the
+    first occurrence."""
+
+    def __init__(self, source: str, board: BoardRef, parse: Callable[[object], RawJob | None]):
+        self.source, self.board, self.parse = source, board, parse
+        self.jobs: dict[str, RawJob] = {}
+        self.skipped = 0
+
+    def add(self, item: object) -> None:
+        try:
+            job = self.parse(item)
+        except Exception as exc:
+            log.debug("%s board %s: skipping unparseable item: %r", self.source, self.board.slug, exc)
+            job = None
+        if job is None:
+            self.skipped += 1
+        else:
+            self.jobs.setdefault(job.source_job_id, job)
+
+    def batch(
+        self, status: int, detected_host: str | None, error: str | None = None, body_bytes: int = 0
+    ) -> FetchBatch:
+        if self.skipped:
+            log.info("%s board %s: %d unparseable item(s); not closing missing jobs this run",
+                     self.source, self.board.slug, self.skipped)
+        return FetchBatch(
+            self.source, list(self.jobs.values()), board_id=self.board.id, complete=not (self.skipped or error),
+            error=error, status=status, detected_host=detected_host, body_bytes=body_bytes,
+        )
+
+
 def board_batch(
     source: str,
     board: BoardRef,
@@ -143,7 +184,7 @@ def board_batch(
     parse: Callable[[object], RawJob | None],
     detected_host: str | None = None,
 ) -> FetchBatch:
-    """Turn one board response into a FetchBatch.
+    """Turn one already-parsed board response into a FetchBatch (the in-memory counterpart of `stream_board`).
 
     Non-200 / unparseable bodies give an incomplete batch. Items that fail to parse (or raise) are skipped
     individually and make the batch incomplete, so closure never runs on a partial parse; duplicate ids keep the
@@ -154,42 +195,88 @@ def board_batch(
     items = extract(body)
     if items is None:
         return FetchBatch(source, board_id=board.id, status=status, error="unexpected response shape")
-    jobs: dict[str, RawJob] = {}
-    skipped = 0
+    jobs = _BoardJobs(source, board, parse)
     for item in items:
-        try:
-            job = parse(item)
-        except Exception as exc:
-            log.debug("%s board %s: skipping unparseable item: %r", source, board.slug, exc)
-            job = None
-        if job is None:
-            skipped += 1
-        else:
-            jobs.setdefault(job.source_job_id, job)
-    if skipped:
-        log.info("%s board %s: %d unparseable item(s); not closing missing jobs this run", source, board.slug, skipped)
-    return FetchBatch(
-        source, list(jobs.values()), board_id=board.id, complete=not skipped, status=status,
-        detected_host=detected_host,
-    )
+        jobs.add(item)
+    return jobs.batch(status, detected_host)
 
 
-async def parse_board(
+async def stream_board(
     source: str,
     board: BoardRef,
     resp: httpx.Response,
-    extract: Callable[[object], list | None],
+    items_prefix: str,
     parse: Callable[[object], RawJob | None],
     detected_host: str | None = None,
 ) -> FetchBatch:
-    """`board_batch` for a board's JSON response, run in a worker thread: decoding and HTML-to-text are
-    CPU-bound and would otherwise stall the event loop. Invalid JSON raises ValueError."""
+    """`board_batch` for an open streaming response, parsed incrementally: the body is read in STREAM_CHUNK pieces
+    and fed to ijson, and each item of the job array at `items_prefix` (an ijson prefix: "jobs.item" for
+    `{"jobs": [...]}`, "item" for a top-level array) is built, parsed and dropped before the next one, so neither
+    the raw body nor the parsed document is ever held whole.
 
-    def work() -> FetchBatch:
-        status, body = json_body(resp)
-        return board_batch(source, board, status, body, extract, parse, detected_host)
+    Non-200 → incomplete batch "HTTP N" (body not read). Malformed JSON or no array at the prefix → incomplete
+    batch with an error (jobs parsed before a syntax error are kept). Per-item failures as in `board_batch`.
+    Numbers come out as int/float (never Decimal). Transport errors while streaming raise httpx.HTTPError.
 
-    return await asyncio.to_thread(work)
+    Parsing (including html_to_text) runs on the event loop and yields to it after every chunk, so the loop never
+    stalls for longer than one chunk's worth of items.
+    """
+    if resp.status_code != 200:
+        return FetchBatch(source, board_id=board.id, status=resp.status_code, error=f"HTTP {resp.status_code}")
+    parent, _, last = items_prefix.rpartition(".")
+    if last != "item":
+        raise ValueError(f"items_prefix must end with 'item': {items_prefix!r}")
+    jobs = _BoardJobs(source, board, parse)
+    events = ijson.sendable_list()
+    parser = _ijson.parse_coro(events, use_float=True)
+    found = False  # saw the array at `parent`
+    builder: ijson.ObjectBuilder | None = None
+    depth = 0
+    body_bytes = 0
+    error: str | None = None
+
+    def consume() -> None:
+        nonlocal found, builder, depth
+        for prefix, event, value in events:
+            if builder is not None:  # inside an item
+                if event in ("start_map", "start_array"):
+                    depth += 1
+                elif event in ("end_map", "end_array"):
+                    depth -= 1
+                    if not depth:
+                        builder.event(event, value)
+                        item, builder = builder.value, None
+                        jobs.add(item)
+                        continue
+                builder.event(event, value)
+            elif prefix == items_prefix:
+                if event in ("start_map", "start_array"):
+                    builder, depth = ijson.ObjectBuilder(), 1
+                    builder.event(event, value)
+                else:  # a scalar where a job object belongs
+                    jobs.add(value)
+            elif prefix == parent and event == "start_array":
+                found = True
+        del events[:]
+
+    try:
+        async for chunk in resp.aiter_bytes(STREAM_CHUNK):
+            body_bytes += len(chunk)
+            parser.send(chunk)
+            consume()
+            await asyncio.sleep(0)
+        parser.close()  # end of document: raises on truncated JSON
+        consume()
+    except ijson.JSONError as exc:
+        log.info("%s board %s: invalid JSON: %s", source, board.slug, exc)
+        error = f"invalid JSON: {exc}"
+    finally:
+        del events[:]
+        builder = None
+    if error is None and not found:
+        return FetchBatch(source, board_id=board.id, status=200, error="unexpected response shape",
+                          body_bytes=body_bytes)
+    return jobs.batch(200, detected_host, error, body_bytes)
 
 
 async def fetch_boards(
@@ -202,6 +289,8 @@ async def fetch_boards(
     Larger values use that many workers feeding a queue of the same size; workers stall while it is full, so
     memory stays bounded by the pool size, not the number of boards.
 
+    After a board whose body exceeded GC_AFTER_BYTES, `gc.collect()` runs before its batch is handed on.
+
     A failing board never raises: it yields an incomplete batch carrying the error. Any other error (e.g. from the
     board list itself) ends the stream and is raised, in the pool after the boards already handed out arrive.
     """
@@ -209,10 +298,15 @@ async def fetch_boards(
 
     async def guarded(board: BoardRef) -> FetchBatch:
         try:
-            return await fetch_one(ctx, board)
+            batch = await fetch_one(ctx, board)
         except Exception as exc:  # a broken board must never abort the others
             log.warning("%s board %s failed: %r", ats, board.slug, exc)
             return FetchBatch(source=ats, board_id=board.id, error=f"{type(exc).__name__}: {exc}")
+        if batch.body_bytes > GC_AFTER_BYTES:
+            # The board's response and parse state are unreachable now, but httpx responses sit in reference
+            # cycles that only the cyclic GC frees; collect before the next big board piles on top.
+            gc.collect()
+        return batch
 
     workers = max(1, ctx.board_concurrency)
     if workers == 1:

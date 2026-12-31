@@ -7,19 +7,15 @@ from lighthouse.sources.base import (
     RawJob,
     fetch_boards,
     html_to_text,
-    parse_board,
     parse_iso,
     slug_company,
     str_or_none,
+    stream_board,
 )
-from lighthouse.sources.http import get_response
+from lighthouse.sources.http import stream_response
 
 HOST = "api.ashbyhq.com"
-
-
-def _jobs_list(body: object) -> list | None:
-    jobs = body.get("jobs") if isinstance(body, dict) else None
-    return jobs if isinstance(jobs, list) else None
+ITEMS = "jobs.item"  # ijson prefix of the job array: {"jobs": [...]}
 
 
 class AshbySource:
@@ -30,8 +26,8 @@ class AshbySource:
 
     async def _fetch_board(self, ctx: FetchContext, board: BoardRef) -> FetchBatch:
         url = f"https://{HOST}/posting-api/job-board/{board.slug}?includeCompensation=true"
-        resp = await get_response(ctx.http, HOST, url)
-        return await parse_board(self.name, board, resp, _jobs_list, lambda item: self._parse(item, board, ctx))
+        async with stream_response(ctx.http, HOST, url) as resp:
+            return await stream_board(self.name, board, resp, ITEMS, lambda item: self._parse(item, board, ctx))
 
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):
