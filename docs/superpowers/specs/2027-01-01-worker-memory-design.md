@@ -31,9 +31,13 @@ every board source through the shared layer; no adapter changes.
     `content_hash` comparison, upsert, candidate). A failed `describe` (non-200, timeout, error): known → touched,
     unknown → skipped this run (retried next run). Counted per source as `describe_errors`; requests go through the
     same paced client.
-- Migration 0003 adds nullable `jobs.listing_hash` (written on upsert/touch for deferred jobs). Existing rows have
-  none, so the first run after deploy describes every wanted Greenhouse job once (~3,000 requests at the 0.5 s
-  Greenhouse pacing ≈ 25 min); later runs only new/changed wanted jobs.
+- Migration 0003 adds nullable `jobs.listing_hash`, written for deferred jobs only when the stored content is known
+  to match that listing: on upsert after a `describe`, and on the touch of a described job found unchanged. Touches
+  without a describe (unwanted, failed describe, changed but outside the lookback) keep the old value, so a stale
+  snapshot is still detected once someone wants the job. Unwanted known jobs count as `unchanged` in the funnel.
+  Full listings (other sources) leave it NULL. Existing rows have none, so the first run after deploy describes
+  every wanted Greenhouse job once (~3,000 requests at the 0.5 s Greenhouse pacing ≈ 25 min); later runs only
+  new/changed wanted jobs.
 - Closure is unchanged: it depends on the list being complete, not on descriptions.
 - Other sources keep returning full descriptions and never see `describe`.
 
