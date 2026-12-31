@@ -4,6 +4,8 @@ Lighthouse is a self-hosted job finder for relocation and remote roles. A schedu
 
 It runs as two processes from one codebase: `web` (FastAPI API, auth, admin, and the built Preact frontend) and `worker` (the run loop). They share a SQLite database on a volume.
 
+The worker starts each run in a fresh child process and waits for it, so all of a run's memory goes back to the system when the run ends and the idle worker stays small (about 70 MB). If the run process dies (for example killed by the kernel when the machine runs out of memory), the run is marked failed with the exit code or signal in Admin → Runs. Stopping the worker (`docker compose stop`, Ctrl-C) stops the current run too; it is marked failed and the next run starts on schedule.
+
 ## Quick start (Docker)
 
 ```sh
