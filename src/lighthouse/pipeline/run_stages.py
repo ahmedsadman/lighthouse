@@ -1,6 +1,7 @@
 """Stages of one run (spec 8). `run.py` calls them in order; each stage is a small function over `RunContext`."""
 
 import asyncio
+import dataclasses
 import logging
 import time
 import zlib
@@ -9,6 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Literal, TypeVar
 
 from sqlalchemy import Row, case, delete, exists, func, insert, select, update
@@ -26,11 +28,11 @@ from lighthouse.pipeline.gate import gate_prepped, join_prepped, prep, remote_ma
 from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError,
                                     LLMTransientError, LLMUsage)
 from lighthouse.pipeline.purge import purge_old
-from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, lookup_known, purged_keys, touch_seen,
-                                      upsert_jobs)
+from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, listing_hashes, lookup_known, purged_keys,
+                                      touch_seen, upsert_jobs)
 from lighthouse.sources.ats_import import SUPPORTED_ATS
 from lighthouse.sources.base import (ARBEITNOW_VISA_TAG, BoardRef, FetchBatch, FetchContext, RawJob, Source,
-                                     within_lookback)
+                                     describer, within_lookback)
 from lighthouse.sources.http import make_client
 
 log = logging.getLogger(__name__)
@@ -49,6 +51,9 @@ FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried
                "dup_reused", "new_user_rows", "users_with_new")
 
 T = TypeVar("T")
+
+Key = tuple[str, str]
+Describe = Callable[[RawJob], Awaitable[str | None]]  # a source's `describe` bound to the run's FetchContext
 
 
 @dataclass(frozen=True)
@@ -177,7 +182,7 @@ class Candidate:
 
 def _owners(job: RawJob | Candidate, index: TitleIndex) -> set[int]:
     """Approved users whose titles match. HN comments are matched on their full text (several roles per post)."""
-    text = job.description if job.source == "hn" else job.title
+    text = job.description if job.source == "hn" and job.description is not None else job.title
     return {user_id for user_id, _ in match_title(text, index)}
 
 
@@ -328,11 +333,16 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
         for source in sources:
             stats = ctx.sources.setdefault(source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0,
                                                          "rate_limited": 0, "seconds": 0.0})
+            describe = describer(source)
+            if describe is not None:
+                stats.setdefault("described", 0)
+                stats.setdefault("describe_errors", 0)
+            bound = partial(describe, fctx) if describe is not None else None
             started = time.monotonic()
             async with aclosing(_safe_batches(source, fctx, stats)) as batches:
                 async for batch in batches:
                     # outside the safety net: storage/pipeline errors fail the run
-                    await _store_batch(db, ctx, idx, batch, stats, seen, candidates, lookback)
+                    await _store_batch(db, ctx, idx, batch, stats, seen, candidates, lookback, bound)
                     await ctx.beat()
             stats["seconds"] = round(stats["seconds"] + time.monotonic() - started, 2)
             _log_source_summary(source.name, stats)
@@ -342,8 +352,10 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
 def _log_source_summary(name: str, stats: dict) -> None:
     """One line per source; rate limits are reported here rather than per board (those are debug logs)."""
     level = logging.WARNING if stats["rate_limited"] else logging.INFO
-    log.log(level, "source %s: %d jobs fetched, %d errors, %d rate-limited (HTTP 429 after retries), %.0fs",
-            name, stats["fetched"], stats["errors"], stats["rate_limited"], stats["seconds"])
+    described = (f", {stats['described']} described, {stats['describe_errors']} describe errors"
+                 if "described" in stats else "")
+    log.log(level, "source %s: %d jobs fetched, %d errors, %d rate-limited (HTTP 429 after retries)%s, %.0fs",
+            name, stats["fetched"], stats["errors"], stats["rate_limited"], described, stats["seconds"])
 
 
 async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> AsyncIterator[FetchBatch]:
@@ -362,7 +374,8 @@ async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> Asyn
 
 
 async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: FetchBatch, stats: dict,
-                       seen: set[tuple[str, str]], candidates: dict[int, Candidate], lookback: timedelta) -> None:
+                       seen: set[tuple[str, str]], candidates: dict[int, Candidate], lookback: timedelta,
+                       describe: Describe | None = None) -> None:
     if batch.error:
         stats["errors"] += 1
     if batch.status == 429:
@@ -374,7 +387,7 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     ctx.word_counts.update(count_words(j.title for j in batch.jobs))
     if batch.source not in SUPPORTED_ATS:
         for job in batch.jobs:
-            ctx.discovered |= discover(f"{job.url}\n{job.description}")
+            ctx.discovered |= discover(f"{job.url}\n{job.description or ''}")
 
     keyed: dict[tuple[str, str], RawJob] = {}
     skipped_urls = 0
@@ -393,6 +406,12 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
 
     touch: list[int] = []
     unchanged_known: dict[int, RawJob] = {}
+    listings: dict[int, str] = {}  # described known jobs found unchanged: fingerprint stored with the touch
+    if any(j.description is None for j in keyed.values()):
+        stored = await listing_hashes(db, [known[k][0] for k, j in keyed.items()
+                                           if j.description is None and k in known])
+        keyed = await _resolve_deferred(ctx, idx, keyed, known, purged, lookback, stats, describe, stored, touch,
+                                        unchanged_known)
     store: list[tuple[RawJob, set[int]]] = []
     hashes: dict[tuple[str, str], str] = {}  # each content hash is computed once
     for key, job in keyed.items():
@@ -407,6 +426,8 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
                 if unchanged:
                     ctx.funnel["unchanged"] += 1
                     unchanged_known[job_id] = job
+                    if job.listing_hash is not None:
+                        listings[job_id] = job.listing_hash
                 continue
         elif not within_lookback(job, ctx.now, lookback):
             continue
@@ -423,7 +444,7 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
             touch.append(known[key][0])
 
     if touch:
-        await touch_seen(db, touch, ctx.now)
+        await touch_seen(db, touch, ctx.now, listings)
     if unchanged_known:
         for c in await _refresh_known(db, ctx, idx, unchanged_known):
             candidates[c.job_id] = c
@@ -438,6 +459,55 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
                                                   dedup_key(job.company, job.title, job.location))
     if batch.complete and batch.board_id is not None and not skipped_urls:
         ctx.complete_boards.append(batch.board_id)
+
+
+async def _resolve_deferred(ctx: RunContext, idx: Indexes, keyed: dict[Key, RawJob], known: dict[Key, tuple[int, str]],
+                            purged: set[Key], lookback: timedelta, stats: dict, describe: Describe | None,
+                            stored_listings: dict[int, str | None], touch: list[int],
+                            unchanged_known: dict[int, RawJob]) -> dict[Key, RawJob]:
+    """Deferred jobs (listed without a description): title-match first and describe only what is needed.
+
+    - nobody wants it: known → touched (kept open, stored snapshot kept; counted unchanged), new → not stored;
+    - wanted, known, same stored listing fingerprint → unchanged (touch + `_refresh_known`), no request;
+    - wanted, new (within the lookback) or listing changed / never fingerprinted → `describe` (sequentially,
+      heartbeat kept alive); success → the job continues through the normal flow with its description, failure
+      → known: touched, new: skipped this run (retried next run).
+
+    Returns `keyed` with described jobs filled in and every other deferred job removed (handled here)."""
+    resolved: dict[Key, RawJob] = {}
+    for key, job in keyed.items():
+        if job.description is not None or key in purged:  # purged keys are dropped by the caller
+            resolved[key] = job
+            continue
+        job_id = known[key][0] if key in known else None
+        if not _owners(job, idx.titles):
+            if job_id is not None:
+                touch.append(job_id)
+                ctx.funnel["unchanged"] += 1
+            elif within_lookback(job, ctx.now, lookback):
+                ctx.funnel["new_or_changed"] += 1
+                stats["new_or_changed"] += 1
+            continue
+        if job_id is not None and job.listing_hash is not None and stored_listings.get(job_id) == job.listing_hash:
+            touch.append(job_id)
+            unchanged_known[job_id] = job
+            ctx.funnel["unchanged"] += 1
+            continue
+        if job_id is None and not within_lookback(job, ctx.now, lookback):
+            continue
+        text = None
+        if describe is not None:
+            text = await describe(job)
+            await ctx.beat()
+            stats["described" if text is not None else "describe_errors"] += 1
+        else:
+            log.warning("%s job %s has no description and its source cannot describe it", *key)
+        if text is None:
+            if job_id is not None:
+                touch.append(job_id)  # still listed: keep it open; its listing is compared again next run
+            continue
+        resolved[key] = dataclasses.replace(job, description=text)
+    return resolved
 
 
 async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
@@ -465,7 +535,10 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
             elif gate_status == "failed" and ELIGIBILITY_TAGS.intersection(added):
                 await db.execute(update(Job).where(Job.id == job_id).values(
                     gate_status="pending", gate_paths=[], cls_status="pending"))
-                regate.append(Candidate.from_raw(job_id, job, users, chash, dkey, tags=(*(stored_tags or ()), *added)))
+                c = Candidate.from_raw(job_id, job, users, chash, dkey, tags=(*(stored_tags or ()), *added))
+                if job.description is None:  # deferred, same listing: the stored description is current
+                    c._description_z = (await _descriptions_z(db, [job_id]))[job_id]
+                regate.append(c)
     await _deliver_known(db, ctx, idx, deliver)
     await db.commit()
     return regate

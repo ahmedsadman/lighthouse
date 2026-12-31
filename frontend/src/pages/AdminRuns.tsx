@@ -11,6 +11,8 @@ interface SourceStats {
   matched?: number;
   errors?: number;
   rate_limited?: number;
+  described?: number; // only sources that fetch descriptions on demand (Greenhouse)
+  describe_errors?: number;
   seconds?: number;
 }
 interface RunBoards {
@@ -95,6 +97,11 @@ function duration(s: number | null | undefined): string {
   if (s == null) return "—";
   const t = Math.round(s);
   return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s`;
+}
+
+function described(s: SourceStats): string {
+  if (s.described == null) return "—";
+  return s.describe_errors ? `${num(s.described)} (${num(s.describe_errors)} failed)` : num(s.described);
 }
 
 function boardsOutcome(b: RunBoards): string {
@@ -187,6 +194,7 @@ function RunDetail({ run }: { run: Run }) {
                 <th>Matched</th>
                 <th>Errors</th>
                 <th title="Boards still answering HTTP 429 after the retries">Rate-limited</th>
+                <th title="Job descriptions fetched one by one for wanted new or changed listings">Described</th>
                 <th>Time</th>
               </tr>
             </thead>
@@ -199,6 +207,7 @@ function RunDetail({ run }: { run: Run }) {
                   <td class="mono">{num(s.matched)}</td>
                   <td class="mono">{s.errors ? num(s.errors) : "—"}</td>
                   <td class="mono">{s.rate_limited ? num(s.rate_limited) : "—"}</td>
+                  <td class="mono">{described(s)}</td>
                   <td class="mono">{duration(s.seconds)}</td>
                 </tr>
               ))}

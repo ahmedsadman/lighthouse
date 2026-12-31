@@ -1,4 +1,5 @@
 import copy
+import html
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -117,8 +118,105 @@ async def test_greenhouse_parses_jobs():
     assert j.remote_flag is None
     assert j.ats_board_id == 7
     assert j.posted_at == datetime(2026, 11, 6, 15, 32, 55, tzinfo=UTC)
-    assert "<" not in j.description and "&lt;" not in j.description
-    assert j.description.startswith("Who we are")
+    assert j.description is None  # deferred: fetched with `describe` only for jobs someone wants
+    assert j.listing_hash and len(j.listing_hash) == 64
+
+
+async def test_greenhouse_lists_without_content():
+    with respx.mock() as mock:
+        route = mock.get(url__startswith=GH_URL).respond(200, json=clean_greenhouse())
+        async with make_client() as client:
+            ctx = FetchContext(client, [BoardRef(7, "greenhouse", "stripe")], [], frozenset(), timedelta(days=30), NOW)
+            (batch,) = [b async for b in GreenhouseSource().fetch(ctx)]
+    assert str(route.calls.last.request.url) == GH_URL
+    assert batch.complete and all(j.description is None for j in batch.jobs)
+
+
+async def test_greenhouse_listing_hash_tracks_the_listing_fields():
+    (base,) = await run_source("greenhouse", body=clean_greenhouse())
+    first = base.jobs[0].listing_hash
+    (again,) = await run_source("greenhouse", body=clean_greenhouse())
+    assert again.jobs[0].listing_hash == first  # stable across fetches
+    assert len({j.listing_hash for j in base.jobs}) == 3
+    for field, value in [("title", "Other title"), ("location", {"name": "Elsewhere"}),
+                         ("updated_at", "2026-12-30T00:00:00-05:00"), ("first_published", "2026-12-01T00:00:00Z"),
+                         ("absolute_url", "https://stripe.com/jobs/other")]:
+        body = clean_greenhouse()
+        body["jobs"][0][field] = value
+        (batch,) = await run_source("greenhouse", body=body)
+        assert batch.jobs[0].listing_hash != first, field
+    body = clean_greenhouse()
+    body["jobs"][0]["metadata"] = [{"id": 1, "value": "x"}]
+    body["jobs"][0]["company_name"] = "Stripe, Inc."
+    (batch,) = await run_source("greenhouse", body=body)
+    assert batch.jobs[0].listing_hash == first  # other fields are not part of the fingerprint
+
+
+GH_JOB_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/8332467"
+
+
+async def describe_job(**respond):
+    (batch,) = await run_source("greenhouse", body=clean_greenhouse())
+    job = batch.jobs[0]
+    with respx.mock() as mock:
+        route = mock.get(GH_JOB_URL).mock(**respond)
+        async with make_client() as client:
+            ctx = FetchContext(client, [BoardRef(3, "ashby", "x"), BoardRef(7, "greenhouse", "stripe")], [],
+                               frozenset(), timedelta(days=30), NOW)
+            text = await GreenhouseSource().describe(ctx, job)
+    return text, route
+
+
+async def test_greenhouse_describe_fetches_the_job_and_cleans_html():
+    one = clean_greenhouse()["jobs"][0]
+    text, route = await describe_job(return_value=httpx.Response(200, json=one))
+    assert route.call_count == 1
+    assert text.startswith("Who we are") and "<" not in text and "&lt;" not in text
+    assert text == html_to_text(html.unescape(one["content"]))
+
+
+async def test_greenhouse_describe_keeps_an_empty_description():
+    text, _ = await describe_job(return_value=httpx.Response(200, json={"id": 8332467, "content": ""}))
+    assert text == ""
+
+
+@pytest.mark.parametrize("respond", [
+    dict(return_value=httpx.Response(404, json={"status": 404})),
+    dict(return_value=httpx.Response(500)),
+    dict(return_value=httpx.Response(200, json={"id": 8332467})),  # no content
+    dict(return_value=httpx.Response(200, json={"id": 8332467, "content": None})),
+    dict(return_value=httpx.Response(200, json=["not", "a", "job"])),
+    dict(return_value=httpx.Response(200, content=b"<html>not json")),
+    dict(side_effect=httpx.ConnectTimeout("slow")),
+])
+async def test_greenhouse_describe_failure_is_none(respond):
+    text, route = await describe_job(**respond)
+    assert text is None and route.called
+
+
+async def test_greenhouse_describe_unknown_board_is_none():
+    (batch,) = await run_source("greenhouse", body=clean_greenhouse())
+    async with make_client() as client:
+        ctx = FetchContext(client, [], [], frozenset(), timedelta(days=30), NOW)
+        assert await GreenhouseSource().describe(ctx, batch.jobs[0]) is None
+
+
+async def test_greenhouse_describe_is_paced_and_retried():
+    waits: list[float] = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    one = clean_greenhouse()["jobs"][0]
+    (batch,) = await run_source("greenhouse", body=clean_greenhouse())
+    rate = RateControl(sleep=sleep, jitter=lambda: 0.0)
+    with respx.mock() as mock:
+        mock.get(GH_JOB_URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "3"}),
+                                              httpx.Response(200, json=one)])
+        async with make_client(rate=rate) as client:
+            ctx = FetchContext(client, [BoardRef(7, "greenhouse", "stripe")], [], frozenset(), timedelta(days=30), NOW)
+            text = await GreenhouseSource().describe(ctx, batch.jobs[0])
+    assert text.startswith("Who we are") and 3.0 in waits
 
 
 async def test_greenhouse_remote_location_sets_flag():

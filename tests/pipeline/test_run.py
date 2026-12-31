@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import logging
 import zlib
@@ -16,6 +17,7 @@ from lighthouse.pipeline import run_stages
 from lighthouse.pipeline.llm import (Classification, LLMJobError, LLMStopError, LLMTransientError, LLMUsage, Loc,
                                     RemoteScope)
 from lighthouse.pipeline.run import RunReport, execute_run
+from lighthouse.pipeline.store import content_hash
 from lighthouse.sources.base import FetchBatch, RawJob
 
 ZERO = LLMUsage(0, 0, 0.0)
@@ -1001,3 +1003,223 @@ async def test_description_not_loaded_when_location_unknown_and_gate_known():
     ctx = run_stages.RunContext(run_id=1, now=None, llm=None, heartbeat=Beat())
     assert await run_stages.gate_candidates(_NullDB(), ctx, _gate_idx(de), [c]) == [c]
     assert c._description is None
+
+
+# ─── Deferred descriptions (Greenhouse lists first, describes wanted jobs) ──
+
+
+class DescribingSource(FakeSource):
+    """A source whose jobs come without descriptions; `texts` maps source_job_id -> describe result."""
+
+    def __init__(self, name: str, batches: list[FetchBatch], texts: dict[str, str | None], beat=None):
+        super().__init__(name, batches)
+        self.texts, self.beat = texts, beat
+        self.described: list[str] = []
+        self.beats_seen: list[int] = []
+
+    async def describe(self, ctx, job):
+        assert job.description is None and ctx is self.contexts[-1]
+        self.described.append(job.source_job_id)
+        if self.beat is not None:
+            self.beats_seen.append(self.beat.count)
+        return self.texts.get(job.source_job_id)
+
+
+def deferred(job: RawJob, listing="L1") -> RawJob:
+    return dataclasses.replace(job, description=None, listing_hash=listing)
+
+
+def gh(*jobs, texts=None, **kw) -> DescribingSource:
+    texts = {j.source_job_id: j.description for j in SCENARIO} if texts is None else texts
+    return DescribingSource("greenhouse", [FetchBatch("greenhouse", list(jobs))], texts, **kw)
+
+
+def gh_stats(report) -> dict:
+    return report.details["sources"]["greenhouse"]
+
+
+async def test_deferred_wanted_new_job_is_described_stored_and_classified(engine, session, fixed_now, users):
+    src = gh(deferred(BERLIN), deferred(NURSE, "LN"))
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert sorted(src.described) == ["1", "3"]
+    berlin = await job_by_sid(session, "1")
+    assert zlib.decompress(berlin.description_z).decode() == BERLIN.description
+    assert berlin.content_hash == content_hash(BERLIN)  # same hash as the full listing gave before
+    assert berlin.listing_hash == "L1" and (await job_by_sid(session, "3")).listing_hash == "LN"
+    assert llm.classified_titles == {BERLIN.title, NURSE.title}
+    assert await user_jobs(session, users["A"]) == {BERLIN.title}
+    assert gh_stats(report) | {"seconds": 0} == {
+        "fetched": 2, "new_or_changed": 2, "matched": 2, "errors": 0, "rate_limited": 0, "seconds": 0,
+        "described": 2, "describe_errors": 0}
+    assert report.details["funnel"]["title_match"] == 2
+
+
+async def test_deferred_unwanted_new_job_is_neither_described_nor_stored(engine, session, fixed_now, users):
+    src = gh(deferred(MARKETING), deferred(DATA))  # Data Engineer: only the pending user C wants it
+    report = await run_once(engine, session, [src], FakeLLM())
+    assert src.described == []
+    assert await session.scalar(select(func.count()).select_from(Job)) == 0
+    assert report.details["funnel"]["new_or_changed"] == 2 and report.details["funnel"]["title_match"] == 0
+    assert (gh_stats(report)["described"], gh_stats(report)["describe_errors"]) == (0, 0)
+
+
+async def test_deferred_unwanted_known_job_is_touched_without_describe(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN))], FakeLLM())
+    user = await session.get(User, users["A"])
+    user.status = "suspended"
+    await session.commit()
+    job = await job_by_sid(session, "1")
+    job.closed_at = fixed_now.now
+    await session.commit()
+    now = fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN, "L2"))
+    report = await run_once(engine, session, [src], FakeLLM())
+    job = await job_by_sid(session, "1")
+    assert src.described == []
+    assert (job.last_seen_at, job.closed_at, job.listing_hash) == (now, None, "L1")  # not re-fingerprinted
+    assert report.details["funnel"]["unchanged"] == 1 and report.details["funnel"]["new_or_changed"] == 0
+
+
+async def test_deferred_wanted_known_same_listing_is_unchanged_without_describe(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN), deferred(PARIS))], FakeLLM())
+    now = fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN), deferred(PARIS))
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert src.described == [] and llm.calls == 0
+    funnel = report.details["funnel"]
+    assert (funnel["unchanged"], funnel["new_or_changed"], funnel["title_match"]) == (2, 0, 0)
+    assert (await job_by_sid(session, "1")).last_seen_at == now
+    assert gh_stats(report)["described"] == 0
+
+
+async def test_unchanged_deferred_job_reaches_a_user_approved_later(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN))], FakeLLM())
+    late = await add_user(session, "late@x", "approved", "Backend Engineer", [("DE", "Berlin")], residence="EG")
+    fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN))
+    llm = FakeLLM()
+    await run_once(engine, session, [src], llm)
+    assert src.described == [] and llm.calls == 0
+    assert await user_jobs(session, late) == {BERLIN.title}
+
+
+async def test_deferred_known_new_listing_same_content_is_unchanged(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN))], FakeLLM())
+    fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN, "L2"))
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    job = await job_by_sid(session, "1")
+    assert src.described == ["1"] and llm.calls == 0
+    assert (job.listing_hash, job.cls_status, job.last_seen_at) == ("L2", "done", fixed_now.now)
+    funnel = report.details["funnel"]
+    assert (funnel["unchanged"], funnel["new_or_changed"]) == (1, 0)
+    assert gh_stats(report)["described"] == 1
+    src = gh(deferred(BERLIN, "L2"))
+    await run_once(engine, session, [src], FakeLLM())
+    assert src.described == []  # fingerprint stored: no request the next time
+
+
+async def test_deferred_known_new_listing_changed_content_is_reclassified(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN))], FakeLLM())
+    fixed_now.advance(days=1)
+    text = "We offer visa sponsorship and relocation."
+    src = gh(deferred(BERLIN, "L2"), texts={"1": text})
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    job = await job_by_sid(session, "1")
+    assert src.described == ["1"] and llm.calls == 1
+    assert zlib.decompress(job.description_z).decode() == text and job.listing_hash == "L2"
+    assert report.details["funnel"]["new_or_changed"] == 1 and gh_stats(report)["new_or_changed"] == 1
+
+
+async def test_job_stored_before_deferral_is_described_once(engine, session, fixed_now, users):
+    await run_once(engine, session, [FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])], FakeLLM())
+    assert (await job_by_sid(session, "1")).listing_hash is None  # full listings leave the fingerprint empty
+    fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN))
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    assert src.described == ["1"] and llm.calls == 0 and report.details["funnel"]["unchanged"] == 1
+    assert (await job_by_sid(session, "1")).listing_hash == "L1"
+    src = gh(deferred(BERLIN))
+    await run_once(engine, session, [src], FakeLLM())
+    assert src.described == []
+
+
+async def test_describe_failure_skips_a_new_job_until_the_next_run(engine, session, fixed_now, users):
+    src = gh(deferred(BERLIN), deferred(NURSE), texts={"3": NURSE.description})
+    report = await run_once(engine, session, [src], FakeLLM())
+    assert sorted(src.described) == ["1", "3"]
+    assert set((await session.execute(select(Job.source_job_id))).scalars()) == {"3"}
+    assert (gh_stats(report)["described"], gh_stats(report)["describe_errors"]) == (1, 1)
+    assert gh_stats(report)["errors"] == 0  # the board itself was fine
+    fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN), deferred(NURSE))
+    await run_once(engine, session, [src], FakeLLM())
+    assert src.described == ["1"] and (await job_by_sid(session, "1")).listing_hash == "L1"
+
+
+async def test_describe_failure_keeps_a_known_job_open(engine, session, fixed_now, users):
+    await run_once(engine, session, [gh(deferred(BERLIN))], FakeLLM())
+    job = await job_by_sid(session, "1")
+    job.closed_at = fixed_now.now
+    await session.commit()
+    now = fixed_now.advance(days=1)
+    src = gh(deferred(BERLIN, "L2"), texts={})
+    llm = FakeLLM()
+    report = await run_once(engine, session, [src], llm)
+    job = await job_by_sid(session, "1")
+    assert src.described == ["1"] and llm.calls == 0
+    assert (job.last_seen_at, job.closed_at, job.listing_hash, job.cls_status) == (now, None, "L1", "done")
+    assert gh_stats(report)["describe_errors"] == 1
+
+
+async def test_deferred_jobs_outside_lookback_or_purged_are_not_described(engine, session, fixed_now, users):
+    old = dataclasses.replace(deferred(BERLIN), posted_at=fixed_now.now - timedelta(days=61))
+    session.add(PurgedJob(source="greenhouse", source_job_id="3", purged_at=fixed_now.now))
+    await session.commit()
+    src = gh(old, deferred(NURSE))
+    report = await run_once(engine, session, [src], FakeLLM())
+    assert src.described == [] and report.details["funnel"]["new_or_changed"] == 0
+    assert await session.scalar(select(func.count()).select_from(Job)) == 0
+
+
+async def test_deferred_job_without_describe_capability_is_skipped(engine, session, fixed_now, users):
+    src = FakeSource("greenhouse", [FetchBatch("greenhouse", [deferred(BERLIN)])])
+    report = await run_once(engine, session, [src], FakeLLM())
+    assert report.status == "ok"
+    assert await session.scalar(select(func.count()).select_from(Job)) == 0
+    assert "described" not in gh_stats(report)  # only sources that can describe report the counters
+
+
+async def test_heartbeat_keeps_ticking_during_describes(engine, session, fixed_now, users, monkeypatch):
+    monkeypatch.setattr(run_stages, "HEARTBEAT_SECONDS", 0)
+    beat = Beat()
+    jobs = [deferred(raw(str(i), f"Backend Engineer {i}", "Berlin, Germany")) for i in range(5)]
+    src = gh(*jobs, texts={str(i): "Visa sponsorship." for i in range(5)}, beat=beat)
+    await run_once(engine, session, [src], FakeLLM(), beat)
+    assert len(src.described) == 5
+    assert src.beats_seen == sorted(set(src.beats_seen))  # a heartbeat between every two describes
+
+
+async def test_source_summary_log_counts_describes(engine, session, fixed_now, users, caplog):
+    caplog.set_level(logging.INFO, logger="lighthouse.pipeline.run_stages")
+    await run_once(engine, session, [gh(deferred(BERLIN), deferred(NURSE), texts={"1": "x"})], FakeLLM())
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("source greenhouse")]
+    assert "1 described" in line and "1 describe errors" in line
+
+
+async def test_deferred_tagged_job_regated_uses_the_stored_description(engine, session, fixed_now, users):
+    untagged = raw("an2", "Backend Engineer", "Berlin", "Great team.", source="arbeitnow")
+    src1 = DescribingSource("arbeitnow", [FetchBatch("arbeitnow", [deferred(untagged)])], {"an2": "Great team."})
+    await run_once(engine, session, [src1], FakeLLM())
+    assert (await job_by_sid(session, "an2", "arbeitnow")).cls_status == "skipped"
+    tagged = deferred(dataclasses.replace(untagged, tags=("arbeitnow_visa",)))
+    src2 = DescribingSource("arbeitnow", [FetchBatch("arbeitnow", [tagged])], {})
+    llm = FakeLLM(script=[no_support_cls()])
+    await run_once(engine, session, [src2], llm)
+    job = await job_by_sid(session, "an2", "arbeitnow")
+    assert src2.described == [] and llm.calls == 1 and (job.gate_status, job.cls_status) == ("passed", "done")

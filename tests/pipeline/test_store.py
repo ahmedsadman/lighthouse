@@ -1,10 +1,13 @@
+import dataclasses
 import zlib
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 
 from lighthouse.models import Job, PurgedJob
-from lighthouse.pipeline.store import content_hash, lookup_known, purged_keys, touch_seen, upsert_jobs
+from lighthouse.pipeline.store import (content_hash, listing_hashes, lookup_known, purged_keys, touch_seen,
+                                      upsert_jobs)
 from lighthouse.sources.base import RawJob
 
 
@@ -90,3 +93,29 @@ async def test_identical_upsert_preserves_gate_and_cls(session, fixed_now):
     assert await upsert_jobs(session, [raw()], t1) == ids
     await session.refresh(job)
     assert (job.gate_status, job.cls_status, job.work_mode, job.last_seen_at) == ("passed", "done", "remote", t1)
+
+
+async def test_content_hash_refuses_a_deferred_job():
+    with pytest.raises(ValueError, match="deferred"):
+        content_hash(dataclasses.replace(raw(), description=None))
+
+
+async def test_listing_hash_written_on_upsert_and_null_for_full_jobs(session, fixed_now):
+    described = dataclasses.replace(raw("1"), listing_hash="L1")
+    ids = await upsert_jobs(session, [described, raw("2")], fixed_now.now)
+    found = await listing_hashes(session, [ids[("greenhouse", "1")], ids[("greenhouse", "2")], 999])
+    assert found == {ids[("greenhouse", "1")]: "L1", ids[("greenhouse", "2")]: None}
+    changed = dataclasses.replace(raw("1", desc="Changed"), listing_hash="L2")
+    await upsert_jobs(session, [changed], fixed_now.advance(days=1))
+    assert await listing_hashes(session, [ids[("greenhouse", "1")]]) == {ids[("greenhouse", "1")]: "L2"}
+    assert await listing_hashes(session, []) == {}
+
+
+async def test_touch_seen_writes_given_listing_hashes(session, fixed_now):
+    ids = await upsert_jobs(session, [raw(str(i)) for i in range(3)], fixed_now.now)
+    a, b, c = (ids[("greenhouse", str(i))] for i in range(3))
+    t1 = fixed_now.advance(hours=3)
+    await touch_seen(session, [a, b, c], t1, listings={a: "LA", b: "LB"})
+    assert await listing_hashes(session, [a, b, c]) == {a: "LA", b: "LB", c: None}
+    rows = (await session.execute(select(Job.last_seen_at).where(Job.id.in_([a, b, c])))).scalars().all()
+    assert rows == [t1, t1, t1]

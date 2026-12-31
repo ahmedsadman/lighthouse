@@ -170,7 +170,30 @@ test("per-source table shows rate-limited board counts", async () => {
   const gh = within(table.getByText("greenhouse").closest("tr") as HTMLElement);
   expect(gh.getByText("3,413")).toBeInTheDocument();
   const wwr = within(table.getByText("wwr").closest("tr") as HTMLElement);
-  expect(wwr.getAllByText("—").length).toBe(2); // no errors, no rate limits
+  expect(wwr.getAllByText("—").length).toBe(3); // no errors, no rate limits, no on-demand descriptions
+});
+
+test("per-source table shows on-demand description counts", async () => {
+  setup({
+    runs: () => [
+      run({
+        details: {
+          sources: {
+            greenhouse: { fetched: 900, new_or_changed: 10, matched: 2, errors: 0, rate_limited: 0, seconds: 40, described: 1234, describe_errors: 5 },
+            ashby: { fetched: 90, new_or_changed: 1, matched: 0, errors: 0, rate_limited: 0, seconds: 3, described: 7, describe_errors: 0 },
+          },
+        },
+      }),
+    ],
+  });
+  await openRuns();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand run 10" }));
+  const table = within(document.querySelector("tr.detail table.mini") as HTMLElement);
+  expect(table.getByRole("columnheader", { name: "Described" })).toBeInTheDocument();
+  const gh = within(table.getByText("greenhouse").closest("tr") as HTMLElement);
+  expect(gh.getByText("1,234 (5 failed)")).toBeInTheDocument();
+  const ashby = within(table.getByText("ashby").closest("tr") as HTMLElement);
+  expect(ashby.getByText("7")).toBeInTheDocument();
 });
 
 test("company boards card shows active, discovered and the dataset change date", async () => {

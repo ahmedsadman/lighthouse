@@ -157,6 +157,7 @@ class Job(Base):
     location_raw: Mapped[str | None]
     description_z: Mapped[bytes] = mapped_column(LargeBinary)  # zlib-compressed plain text
     content_hash: Mapped[str]
+    listing_hash: Mapped[str | None] = mapped_column(Text)  # deferred (Greenhouse) jobs: listing fingerprint
     source_remote_flag: Mapped[bool | None] = mapped_column(Boolean)
     source_tags: Mapped[list] = mapped_column(JSON, server_default="[]", default=list)
     posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

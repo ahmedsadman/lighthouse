@@ -26,6 +26,8 @@ _CLS_COLUMNS = (*CLS_FACTS, "classified_at", "cls_error", "cls_content_hash")
 
 
 def content_hash(job: RawJob) -> str:
+    if job.description is None:  # never hash a missing description as "": it would look like a content change
+        raise ValueError(f"deferred job {job.source}/{job.source_job_id} has no description yet")
     parts = (job.title, job.company or "", job.location or "", job.description)
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
@@ -65,11 +67,24 @@ async def purged_keys(db: AsyncSession, keys: list[Key]) -> set[Key]:
     return found
 
 
-async def touch_seen(db: AsyncSession, job_ids: list[int], now: datetime) -> None:
+async def listing_hashes(db: AsyncSession, job_ids: list[int]) -> dict[int, str | None]:
+    """job_id -> stored listing fingerprint (None for jobs stored from a full listing or before fingerprints)."""
+    found: dict[int, str | None] = {}
+    for i in range(0, len(job_ids), CHUNK):
+        rows = await db.execute(select(Job.id, Job.listing_hash).where(Job.id.in_(job_ids[i : i + CHUNK])))
+        found.update({job_id: h for job_id, h in rows})
+    return found
+
+
+async def touch_seen(db: AsyncSession, job_ids: list[int], now: datetime,
+                     listings: Mapping[int, str] | None = None) -> None:
+    """Mark jobs as still listed (and open). `listings` stores new listing fingerprints by job id."""
     for i in range(0, len(job_ids), CHUNK):
         await db.execute(
             update(Job).where(Job.id.in_(job_ids[i : i + CHUNK])).values(last_seen_at=now, closed_at=None)
         )
+    if listings:
+        await db.execute(update(Job), [{"id": job_id, "listing_hash": h} for job_id, h in listings.items()])
     await db.commit()
 
 
@@ -87,6 +102,7 @@ def _content_values(job: RawJob, chash: str) -> dict:
         "posted_at": job.posted_at,
         "posted_at_approx": job.posted_at is None,
         "dedup_key": dedup_key(job.company, job.title, job.location),
+        "listing_hash": job.listing_hash,  # set for described deferred jobs, NULL for full listings
     }
 
 

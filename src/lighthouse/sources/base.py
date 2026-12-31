@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import hashlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -36,11 +37,12 @@ class RawJob:
     title: str
     company: str | None
     location: str | None
-    description: str
+    description: str | None  # None: deferred, fetched later with the source's `describe` (see `Source`)
     posted_at: datetime | None
     remote_flag: bool | None
     tags: tuple[str, ...] = ()
     ats_board_id: int | None = None
+    listing_hash: str | None = None  # deferred jobs: fingerprint of the listing fields (`listing_fingerprint`)
 
 
 @dataclass
@@ -77,9 +79,35 @@ class FetchContext:
 
 
 class Source(Protocol):
+    """A job source. `fetch` streams its batches.
+
+    Optional capability (not part of this protocol; detected with `describer`): a source may return jobs with
+    `description=None` ("deferred", carrying a `listing_hash`) when its listing omits the descriptions, and then
+    implements
+
+        async def describe(self, ctx: FetchContext, job: RawJob) -> str | None
+
+    returning the job's plain-text description, or None when it cannot be fetched (it never raises). The pipeline
+    calls it only for deferred jobs some approved user wants and whose listing is new or changed (Greenhouse).
+    """
+
     name: str
 
     def fetch(self, ctx: FetchContext) -> AsyncIterator[FetchBatch]: ...
+
+
+Describe = Callable[[FetchContext, RawJob], Awaitable[str | None]]
+
+
+def describer(source: object) -> Describe | None:
+    """The source's optional `describe(ctx, job)`, or None when it has none."""
+    describe = getattr(source, "describe", None)
+    return describe if callable(describe) else None
+
+
+def listing_fingerprint(*fields: object) -> str:
+    """Stable hash of a deferred job's listing fields (None and "" hash alike)."""
+    return hashlib.sha256("\x1f".join("" if f is None else str(f) for f in fields).encode()).hexdigest()
 
 
 def html_to_text(html: str) -> str:
