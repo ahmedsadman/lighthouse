@@ -1,16 +1,23 @@
 """DB-driven worker: polls the `runs` table, starts scheduled/manual runs, recovers stale ones (spec 7, 4.4).
 
+The scheduler loop runs in the worker process; each run executes in a fresh child process, so all of a run's memory
+goes back to the OS when it ends. The pipeline modules are imported only in the child.
+
 Run with `python -m lighthouse.worker`."""
 
 import asyncio
 import logging
+import multiprocessing
 import os
 import signal
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from multiprocessing.context import BaseContext
+from multiprocessing.process import BaseProcess
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -23,21 +30,20 @@ from lighthouse.config import Settings, get_settings
 from lighthouse.db import make_engine, make_session_factory
 from lighthouse.logging import configure_logging
 from lighthouse.models import Run
-from lighthouse.pipeline.llm import LLMClient, make_llm_client
-from lighthouse.pipeline.run import execute_run
 from lighthouse.scheduling import last_scheduled_start
-from lighthouse.sources.arbeitnow import ArbeitnowSource
-from lighthouse.sources.ashby import AshbySource
-from lighthouse.sources.base import Source
-from lighthouse.sources.greenhouse import GreenhouseSource
-from lighthouse.sources.himalayas import HimalayasSource
-from lighthouse.sources.hn import HNSource
-from lighthouse.sources.lever import LeverSource
-from lighthouse.sources.wwr import WWRSource
+
+if TYPE_CHECKING:
+    from lighthouse.sources.base import Source
 
 log = logging.getLogger(__name__)
 
 STALE_AFTER = timedelta(minutes=5)
+# How long a stopping worker waits for the run process after forwarding SIGTERM before killing it. Below Docker's
+# default 10 s stop timeout, so the worker can still record the run as failed before Docker kills the container.
+STOP_GRACE_SECONDS = 8.0
+
+# Executes one run (until it ends or `stop` is set). Raising marks a still-queued run failed.
+Runner = Callable[[int, asyncio.Event], Awaitable[None]]
 
 Action = (
     tuple[Literal["recover"], int]
@@ -143,6 +149,21 @@ async def _fail_if_queued(session_factory: async_sessionmaker[AsyncSession], run
         log.exception("could not mark run %d failed", run_id)
 
 
+async def _fail_unless_finished(
+    session_factory: async_sessionmaker[AsyncSession], run_id: int, error_summary: str
+) -> None:
+    """Mark the run failed unless it already has a final status (the run process writes its own)."""
+    async with session_factory() as db:
+        result = await db.execute(
+            update(Run)
+            .where(Run.id == run_id, Run.status.in_(("queued", "running")))
+            .values(status="failed", finished_at=clock.utcnow(), error_summary=error_summary)
+        )
+        await db.commit()
+    if result.rowcount:
+        log.warning("run %d marked failed: %s", run_id, error_summary)
+
+
 def _heartbeat_for(session_factory: async_sessionmaker[AsyncSession], run_id: int):
     async def beat() -> None:
         async with session_factory() as db:
@@ -152,12 +173,96 @@ def _heartbeat_for(session_factory: async_sessionmaker[AsyncSession], run_id: in
     return beat
 
 
+def exit_message(exitcode: int | None, stopped: bool = False) -> str:
+    """Why the run process ended without finishing, for the run's `error_summary`."""
+    if exitcode is None:
+        message = "run process did not exit"
+    elif exitcode < 0:
+        message = f"run process killed by signal {-exitcode}"
+        if -exitcode == signal.SIGKILL and not stopped:
+            message += " (out of memory?)"
+    else:
+        message = f"run process exited with code {exitcode}"
+    return f"worker stopped during run ({message})" if stopped else message
+
+
+class ChildProcessRunner:
+    """Runs each pipeline run in a fresh spawned process and waits for it without blocking the event loop.
+
+    A process that exits non-zero or is killed (e.g. by the kernel OOM killer) while its run has no final status gets
+    the run marked failed. When `stop` is set, SIGTERM is forwarded to the process, which is killed if still alive
+    after `stop_grace` seconds. If the worker itself dies, the run's stale heartbeat is recovered later."""
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        target: Callable[[int], None] | None = None,
+        context: BaseContext | None = None,
+        stop_grace: float = STOP_GRACE_SECONDS,
+        poll_seconds: float = 0.5,
+    ) -> None:
+        self._session_factory = session_factory
+        self._target = target or _run_in_child
+        self._context = context or multiprocessing.get_context("spawn")
+        self._stop_grace = stop_grace
+        self._poll = poll_seconds
+
+    async def __call__(self, run_id: int, stop: asyncio.Event) -> None:
+        proc = self._context.Process(
+            target=self._target, args=(run_id,), name=f"lighthouse-run-{run_id}", daemon=True
+        )
+        proc.start()
+        log.info("run %d started in process %s", run_id, proc.pid)
+        stopped = False
+        try:
+            while proc.is_alive():
+                if stop.is_set():
+                    stopped = True
+                    await self._terminate(proc, run_id)
+                    break
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=self._poll)
+                except TimeoutError:
+                    pass
+        finally:
+            if proc.is_alive():  # cancelled: do not leave the run process behind
+                proc.terminate()
+                proc.join(self._stop_grace)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join(5)
+        exitcode = proc.exitcode
+        if exitcode is not None:
+            proc.close()
+        log.info("run %d process exited with code %s", run_id, exitcode)
+        if exitcode != 0:
+            await _fail_unless_finished(self._session_factory, run_id, exit_message(exitcode, stopped))
+
+    async def _terminate(self, proc: BaseProcess, run_id: int) -> None:
+        log.warning("stopping: forwarding SIGTERM to run %d (process %s)", run_id, proc.pid)
+        proc.terminate()
+        if await self._wait_exit(proc, self._stop_grace):
+            return
+        log.warning("run %d did not stop within %.0f s; killing it", run_id, self._stop_grace)
+        proc.kill()
+        await self._wait_exit(proc, 5)
+
+    async def _wait_exit(self, proc: BaseProcess, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while proc.is_alive():
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(min(self._poll, 0.1))
+        return True
+
+
 async def tick(
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
-    sources_factory: Callable[[], Sequence[Source]],
-    llm_factory: Callable[[], LLMClient],
+    runner: Runner,
     *,
+    stop: asyncio.Event | None = None,
     check_migrations: bool = True,
     migration_head: str | None = None,
     stale_after: timedelta = STALE_AFTER,
@@ -175,10 +280,7 @@ async def tick(
     elif action[0] == "start":
         run_id = action[1] if action[1] is not None else await _create_scheduled_run(session_factory)
         try:
-            await execute_run(
-                session_factory, run_id, sources_factory(), llm_factory(), settings,
-                _heartbeat_for(session_factory, run_id),
-            )
+            await runner(run_id, stop or asyncio.Event())
         except Exception as exc:
             log.exception("run %d raised; worker continues", run_id)
             await _fail_if_queued(session_factory, run_id, exc)
@@ -190,15 +292,16 @@ async def run_forever(
     session_factory: async_sessionmaker[AsyncSession],
     poll_seconds: int = 30,
     *,
-    sources_factory: Callable[[], Sequence[Source]],
-    llm_factory: Callable[[], LLMClient],
+    runner: Runner | None = None,
     stop: asyncio.Event | None = None,
 ) -> None:
+    """Scheduler loop until `stop` is set. Runs execute in child processes unless another `runner` is given."""
     stop = stop or asyncio.Event()
+    runner = runner or ChildProcessRunner(session_factory)
     head = alembic_head()
     while not stop.is_set():
         try:
-            await tick(settings, session_factory, sources_factory, llm_factory, migration_head=head)
+            await tick(settings, session_factory, runner, stop=stop, migration_head=head)
         except Exception:
             log.exception("scheduler tick failed")
         try:
@@ -207,11 +310,68 @@ async def run_forever(
             pass
 
 
-def default_sources() -> list[Source]:
+def default_sources() -> list["Source"]:
+    from lighthouse.sources.arbeitnow import ArbeitnowSource
+    from lighthouse.sources.ashby import AshbySource
+    from lighthouse.sources.greenhouse import GreenhouseSource
+    from lighthouse.sources.himalayas import HimalayasSource
+    from lighthouse.sources.hn import HNSource
+    from lighthouse.sources.lever import LeverSource
+    from lighthouse.sources.wwr import WWRSource
+
     return [
         GreenhouseSource(), AshbySource(), LeverSource(),
         HimalayasSource(), ArbeitnowSource(), HNSource(), WWRSource(),
     ]
+
+
+async def run_one(run_id: int) -> int:
+    """Execute one run with its own settings, engine, LLM client and sources. Returns the process exit code.
+
+    SIGTERM cancels the run; the worker that forwarded it then records the run as failed."""
+    from lighthouse.pipeline.llm import LLMClient, make_llm_client
+    from lighthouse.pipeline.run import execute_run
+
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    session_factory = make_session_factory(engine)
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    assert task is not None
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    http = make_llm_client()  # sources build their own client per run
+    try:
+        llm = LLMClient(
+            settings.openrouter_api_key, settings.openrouter_model, http,
+            reasoning=settings.openrouter_reasoning, provider_sort=settings.openrouter_provider_sort,
+        )
+        try:
+            await execute_run(
+                session_factory, run_id, default_sources(), llm, settings, _heartbeat_for(session_factory, run_id)
+            )
+        except Exception as exc:  # execute_run logged it and marked a started run failed
+            await _fail_if_queued(session_factory, run_id, exc)
+            return 1
+        return 0
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        await http.aclose()
+        await engine.dispose()
+
+
+def _run_in_child(run_id: int) -> None:
+    """Entry point of the spawned run process."""
+    configure_logging()
+    try:
+        code = asyncio.run(run_one(run_id))
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        log.warning("run %d stopped", run_id)
+        code = 1
+    except Exception:
+        log.exception("run %d process failed", run_id)
+        code = 1
+    if code:
+        raise SystemExit(code)
 
 
 async def main() -> None:
@@ -222,18 +382,9 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    http = make_llm_client()  # sources build their own client per run
-    llm = LLMClient(
-        settings.openrouter_api_key, settings.openrouter_model, http,
-        reasoning=settings.openrouter_reasoning, provider_sort=settings.openrouter_provider_sort,
-    )
     try:
-        await run_forever(
-            settings, make_session_factory(engine),
-            sources_factory=default_sources, llm_factory=lambda: llm, stop=stop,
-        )
+        await run_forever(settings, make_session_factory(engine), stop=stop)
     finally:
-        await http.aclose()
         await engine.dispose()
 
 
