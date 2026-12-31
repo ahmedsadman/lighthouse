@@ -203,3 +203,21 @@ async def test_gc_runs_after_a_board_whose_body_exceeded_the_threshold(monkeypat
     batches = [b async for b in fetch_boards(ctx, "greenhouse", fetch_one)]
     assert len(batches) == 1 and len(calls) == collects
     assert base.GC_AFTER_BYTES == 5 * 1024 * 1024
+
+
+async def test_a_utf8_byte_order_mark_is_accepted():
+    src = AshbySource()
+    body = load("ashby_board.json")
+    body["jobs"] = [j for j in body["jobs"] if parser(src)(j) is not None]  # drop the deliberately malformed item
+    data = b"\xef\xbb\xbf" + json.dumps(body).encode()
+    batch = await stream("ashby", data, chunk=2)  # the mark itself is split across chunks
+    assert batch.complete and batch.error is None
+    assert len(batch.jobs) == len(body["jobs"])
+
+
+async def test_jobs_finished_in_the_chunk_with_a_syntax_error_are_kept():
+    first = load("ashby_board.json")["jobs"][0]
+    data = json.dumps({"jobs": [first]}).encode() + b" garbage"
+    batch = await stream("ashby", data, chunk=len(data))  # one chunk: the job and the error arrive together
+    assert not batch.complete and batch.error and batch.error.startswith("invalid JSON")
+    assert [j.source_job_id for j in batch.jobs] == [str(first["id"])]

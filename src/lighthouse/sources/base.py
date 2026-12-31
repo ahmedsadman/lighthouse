@@ -21,6 +21,7 @@ except ImportError:  # wheel without the C extension
     _ijson = ijson
 
 STREAM_CHUNK = 64 * 1024  # decoded bytes parsed per step; bounds the raw body held at once
+_BOM = b"\xef\xbb\xbf"  # UTF-8 byte order mark
 GC_AFTER_BYTES = 5 * 1024 * 1024  # a board body above this triggers gc.collect() once its batch is built
 
 # Arbeitnow's visa-sponsorship feed tags its jobs with this; gate and eligibility treat it as sponsorship.
@@ -287,15 +288,24 @@ async def stream_board(
                 found = True
         del events[:]
 
+    head: bytes | None = b""  # the first bytes, held until a UTF-8 byte order mark can be ruled out (json.loads skips one)
     try:
         async for chunk in resp.aiter_bytes(STREAM_CHUNK):
             body_bytes += len(chunk)
+            if head is not None:
+                head += chunk
+                if len(head) < len(_BOM):
+                    continue
+                chunk, head = head.removeprefix(_BOM), None
             parser.send(chunk)
             consume()
             await asyncio.sleep(0)
+        if head:  # a body shorter than a byte order mark
+            parser.send(head.removeprefix(_BOM))
         parser.close()  # end of document: raises on truncated JSON
         consume()
     except ijson.JSONError as exc:
+        consume()  # items completed before the error in the same chunk
         log.info("%s board %s: invalid JSON: %s", source, board.slug, exc)
         error = f"invalid JSON: {exc}"
     finally:
