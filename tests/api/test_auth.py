@@ -195,3 +195,30 @@ def test_rate_limiter_window(fixed_now):
     assert limiter.hit("b") is None
     fixed_now.advance(minutes=5, seconds=1)
     assert limiter.hit("a") is None
+
+
+async def test_rate_limit_keys_on_cf_connecting_ip(app, fixed_now):
+    from httpx import ASGITransport, AsyncClient
+
+    body = {"email": "nobody@example.com", "password": "password123"}
+    async with AsyncClient(transport=ASGITransport(app=app, client=("10.0.0.5", 1)), base_url="http://t") as c:
+        first = {"CF-Connecting-IP": "198.51.100.1"}
+        for _ in range(10):
+            assert (await c.post("/api/auth/login", json=body, headers=first)).status_code != 429
+        assert (await c.post("/api/auth/login", json=body, headers=first)).status_code == 429
+        other = {"CF-Connecting-IP": "198.51.100.2"}
+        assert (await c.post("/api/auth/login", json=body, headers=other)).status_code != 429
+
+
+def test_empty_cf_header_falls_back_to_peer():
+    from starlette.requests import Request
+
+    from lighthouse.auth.ratelimit import client_ip
+
+    def make(header: str | None, client: tuple[str, int] | None) -> Request:
+        headers = [(b"cf-connecting-ip", header.encode())] if header is not None else []
+        return Request({"type": "http", "headers": headers, "client": client})
+
+    assert client_ip(make("", ("10.0.0.5", 1234))) == "10.0.0.5"
+    assert client_ip(make(" 203.0.113.9 ", ("10.0.0.5", 1234))) == "203.0.113.9"
+    assert client_ip(make(None, None)) == "unknown"
