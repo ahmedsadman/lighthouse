@@ -25,11 +25,20 @@ async def test_me_shape(client, make_user, session):
     body = r.json()
     assert set(body) == {
         "id", "email", "is_admin", "status", "residence_country", "timezone",
-        "min_yoe", "citizenships", "next_run_at", "last_updated_at",
+        "min_yoe", "citizenships", "next_run_at", "last_updated_at", "pending_approvals",
     }  # fmt: skip
     assert body["email"] == "u@example.com" and body["citizenships"] == []
     assert body["next_run_at"].startswith("2026-12-22T09:00:00")
     assert body["last_updated_at"].startswith("2026-12-20T09:10:00")
+    assert body["pending_approvals"] is None  # only admins get the count
+
+
+async def test_me_pending_approvals_for_admin(client, make_user):
+    await make_user(email="p1@example.com", status="pending")
+    await make_user(email="p2@example.com", status="pending")
+    await make_user(email="ok@example.com", status="approved")
+    await login(client, make_user, email="admin@example.com", status="approved", is_admin=True)
+    assert (await client.get("/api/me")).json()["pending_approvals"] == 2
 
 
 async def test_me_requires_auth(client):

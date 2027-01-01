@@ -40,6 +40,10 @@ async def _me(db: AsyncSession, request: Request, user: User) -> MeOut:
         .all()
     )
     interval = timedelta(hours=request.app.state.settings.poll_interval_hours)
+    pending = None
+    if user.is_admin:
+        stmt = select(func.count()).select_from(User).where(User.status == "pending")
+        pending = (await db.execute(stmt)).scalar_one()
     return MeOut(
         id=user.id,
         email=user.email,
@@ -51,6 +55,7 @@ async def _me(db: AsyncSession, request: Request, user: User) -> MeOut:
         citizenships=sorted(countries),
         next_run_at=await scheduling.next_run_at(db, interval),
         last_updated_at=await scheduling.last_finished_at(db),
+        pending_approvals=pending,
     )
 
 

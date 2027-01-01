@@ -69,6 +69,7 @@ class MeOut(BaseModel):
     citizenships: list[str]
     next_run_at: datetime | None
     last_updated_at: datetime | None
+    pending_approvals: int | None = None  # admins only: users waiting for approval
 
 
 class ProfileIn(BaseModel):
