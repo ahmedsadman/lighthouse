@@ -1,0 +1,58 @@
+# Lighthouse (ghcr.io/ahmedsadman/lighthouse): the web app and the worker, one image, two roles.
+# CI builds the image; a deploy only pulls it: kamal deploy --skip-push --version <sha>
+service: lighthouse
+image: ahmedsadman/lighthouse
+
+servers:
+  web:
+    hosts:
+      - <%= ENV.fetch("SERVER_IP") %>
+    cmd: bin/web
+    labels:
+      dev.dozzle.name: lighthouse-web
+  worker:
+    hosts:
+      - <%= ENV.fetch("SERVER_IP") %>
+    cmd: python -m lighthouse.worker
+    # No HTTP: kamal-proxy only fronts the web role.
+    proxy: false
+    labels:
+      dev.dozzle.name: lighthouse-worker
+
+# OPENROUTER_API_KEY comes from Athena through .kamal/secrets. Every other setting uses the app's
+# defaults: don't set DATABASE_URL (the image's default is the SQLite file under /app/data), and
+# APP_VERSION comes from the image.
+env:
+  secret:
+    - OPENROUTER_API_KEY
+
+# Dozzle (logs.muhib.me): both roles in one group.
+labels:
+  dev.dozzle.group: lighthouse
+
+ssh:
+  user: deploy
+
+registry:
+  server: ghcr.io
+  username: ahmedsadman
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+builder:
+  arch: amd64
+
+proxy:
+  host: lighthouse.muhib.me
+  ssl: true
+  app_port: 8000
+  healthcheck:
+    path: /status
+
+volumes:
+  - lighthouse-data:/app/data
+
+# The `docker stop` timeout of the worker role (Kamal applies it to roles without a proxy). It must
+# stay above the worker's 8 s STOP_GRACE_SECONDS so a stopped run is recorded before the container
+# is killed. The web role is proxied and uses Docker's 10 s default.
+drain_timeout: 30
