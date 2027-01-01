@@ -24,7 +24,7 @@ def run_migrations_online() -> None:
     url = _url()
     if url.startswith("sqlite:///") and ":memory:" not in url:
         os.makedirs(os.path.dirname(os.path.abspath(url[len("sqlite:///") :])), exist_ok=True)
-    engine = create_engine(url)
+    engine = create_engine(url, connect_args={"timeout": 30} if url.startswith("sqlite") else {})
     with engine.connect() as conn:
         context.configure(connection=conn, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():

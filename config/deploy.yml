@@ -22,7 +22,12 @@ servers:
 # OPENROUTER_API_KEY comes from Athena through .kamal/secrets. Every other setting uses the app's
 # defaults: don't set DATABASE_URL (the image's default is the SQLite file under /app/data), and
 # APP_VERSION comes from the image.
+#
+# TRUST_CF_CONNECTING_IP: the VPS accepts ports 80/443 only from Cloudflare, so CF-Connecting-IP
+# is the real client address (used for the login rate limit).
 env:
+  clear:
+    TRUST_CF_CONNECTING_IP: "true"
   secret:
     - OPENROUTER_API_KEY
 

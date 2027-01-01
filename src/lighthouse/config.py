@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     poll_interval_hours: int = 48
     session_idle_minutes: int = 30
     secret_key: str = ""  # reserved; currently unused (sessions are opaque random tokens stored hashed in the DB)
+    # CF-Connecting-IP for rate limiting; only safe when the origin accepts traffic from Cloudflare only
+    trust_cf_connecting_ip: bool = False
     database_url: str = "sqlite+aiosqlite:///data/lighthouse.db"
     himalayas_api_key: str = ""
     retention_days: int = 90
