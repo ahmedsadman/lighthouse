@@ -4,9 +4,11 @@ Lighthouse is a self-hosted job finder for relocation and remote roles. A schedu
 
 It runs as two processes from one codebase: `web` (FastAPI API, auth, admin, and the built Preact frontend) and `worker` (the run loop). They share a SQLite database on a volume.
 
-The worker starts each run in a fresh child process and waits for it, so all of a run's memory goes back to the system when the run ends and the idle worker stays small (about 70 MB). If the run process dies (for example killed by the kernel when the machine runs out of memory), the run is marked failed with the exit code or signal in Admin → Runs. Stopping the worker (`docker compose stop`, Ctrl-C) stops the current run too; it is marked failed and the next run starts on schedule.
+The worker starts each run in a fresh child process and waits for it, so all of a run's memory goes back to the system when the run ends and the idle worker stays small (about 70 MB). If the run process dies (for example killed by the kernel when the machine runs out of memory), the run is marked failed with the exit code or signal in Admin → Runs. Stopping the worker (`docker compose stop`, Ctrl-C) stops the current run too; it is marked failed and the next run starts on schedule. In production, a deploy that stops a run restarts it (see [Deployment](#deployment)).
 
 ## Quick start (Docker)
+
+This is the local setup. Production is deployed with Kamal (see [Deployment](#deployment)).
 
 ```sh
 cp .env.example .env
@@ -106,6 +108,58 @@ To re-run (this spends real money and asks for confirmation first; `--reasoning`
 OPENROUTER_API_KEY=... uv run python scripts/benchmark_models.py --models deepseek/deepseek-v4.1-flash-1214 openai/gpt-6-luna
 ```
 
+## Deployment
+
+Production runs at **https://lighthouse.muhib.me** on a VPS, deployed with [Kamal](https://kamal-deploy.org) from the image in GHCR (`ghcr.io/ahmedsadman/lighthouse`). One image, two Kamal roles on the same host (`config/deploy.yml`): `web` (`bin/web`, behind kamal-proxy with TLS) and `worker` (`python -m lighthouse.worker`, no HTTP). Both share the `lighthouse-data` volume at `/app/data`.
+
+**Pull requests** run the checks for the parts they touch (`.github/workflows/ci.yml`): ruff and pytest for the backend, prettier, eslint, vitest and the build for the frontend. Run the same thing locally with `make check`.
+
+**Every push to `main` that touches the app deploys it** (`.github/workflows/deploy.yml`):
+
+1. It works out what the push changed. `src/**`, `tests/**`, `migrations/**`, `pyproject.toml`, `uv.lock`, `alembic.ini`, `frontend/**`, `Dockerfile`, `.dockerignore`, `config/deploy.yml`, `.kamal/**` or `.github/workflows/**` deploy. Anything else (`docs/`, `*.md`, `Makefile`) deploys nothing.
+2. It runs the same checks as pull requests (`checks.yml`) for the changed parts.
+3. It builds one `linux/amd64` image and pushes it to GHCR tagged `latest` and the commit SHA, with the `service` label Kamal requires. The SHA is also baked in as `APP_VERSION`.
+4. It runs `kamal deploy --skip-push --version <sha>`: Kamal fetches the app's env from Athena (see [Production env](#production-env)), pulls the image on the VPS, starts the new containers, waits for the web health check (`/status`), switches traffic and stops the old ones. Nothing is built on the VPS.
+5. It checks that `https://lighthouse.muhib.me/status` answers 200 and fails the run otherwise.
+
+To deploy by hand: Actions → **deploy** → Run workflow. A manual run always deploys.
+
+Deploys run one at a time, and GitHub keeps only one waiting: when pushes pile up, a waiting deploy is cancelled. If the newer push is docs-only, the cancelled push's change is not deployed by it. After a cancelled or failed deploy, run the workflow by hand.
+
+**A deploy restarts the run it interrupted.** The worker stops the current run when it is stopped and records its own `APP_VERSION` on the run. The next worker restarts that run if its version differs, which means the run was stopped by a deploy. A plain stop, a reboot, a restart of the same release or a local unversioned worker does not restart it: the run is marked failed and the next one starts on schedule.
+
+**Changing the env:** change the value in Athena, then run the deploy workflow by hand. Kamal fetches the env on each deploy.
+
+**During a deploy, the old and new web briefly share the database:** the new one runs its migrations, then the old one keeps serving on the migrated schema for a few seconds. Additive migrations are fine; one that drops or renames a column must ship in two deploys (stop using it, then remove it).
+
+**Running Kamal yourself** (logs, rollback): install Kamal 2.12.0 and set `SERVER_IP`, `KAMAL_REGISTRY_PASSWORD` (a GitHub token with `read:packages`), `ATHENA_URL` and `ATHENA_TOKEN` in your shell. Then, for example:
+
+```sh
+kamal app logs                   # web
+kamal app logs -r worker
+kamal rollback <older sha>       # Kamal keeps the last few containers
+```
+
+The next deploy moves it forward again.
+
+### Production env
+
+The app's variables live in Athena (project `lighthouse`, environment `prod`). On each deploy `.kamal/secrets` fetches them once (`ATHENA_URL`, `ATHENA_TOKEN`) and Kamal gives the app the names listed under `env.secret` in `config/deploy.yml`; extra keys in Athena are ignored. Today that is only `OPENROUTER_API_KEY`; every other setting uses the defaults from [Environment variables](#environment-variables). Don't set `DATABASE_URL`: the image's default is the right one.
+
+A new variable goes in three places: Athena, a line in `.kamal/secrets`, and the `env.secret` list in `config/deploy.yml`. Then redeploy.
+
+### First-time setup
+
+1. Point DNS for `lighthouse.muhib.me` at the VPS (Cloudflare, proxied, SSL mode Full (strict)).
+2. In Athena, create the project `lighthouse` with environment `prod`, add `OPENROUTER_API_KEY`, and create a read-only token for it.
+3. In the GitHub repository, create the `production` environment with the secrets `SERVER_IP` (the VPS address, e.g. `203.0.113.10`), `SSH_PRIVATE_KEY` (a key the `deploy` user accepts), `ATHENA_URL` (no trailing slash) and `ATHENA_TOKEN` (the token from step 2). Pulling from GHCR uses the workflow's own token.
+4. Merge to `main`; the first deploy runs.
+5. Create the admin:
+
+```sh
+kamal app exec -i --roles web 'python -m lighthouse.cli create-admin <email>'
+```
+
 ## Reverse proxy and HTTPS
 
 Lighthouse does not terminate TLS. Put it behind your own reverse proxy (Caddy, nginx, Traefik, ...) that proxies to port 8000 and sets `X-Forwarded-Proto`. The web process runs uvicorn with `--proxy-headers --forwarded-allow-ips='*'`, so the session cookie is marked `Secure` when the original request was HTTPS. Because it trusts forwarded headers from any address, port 8000 must not be reachable directly from untrusted networks. Compose therefore publishes it on `127.0.0.1` by default, which is right for a reverse proxy on the same host. Set `BIND_ADDR=0.0.0.0` in `.env` only if you understand that trust (for example the proxy runs on another machine and a firewall limits who can reach the port).
@@ -138,6 +192,8 @@ Tests:
 uv run pytest
 cd frontend && npm test
 ```
+
+Or use the `Makefile`: `make test` runs both test suites, `make lint` runs ruff and eslint, `make format` formats and auto-fixes both code bases, and `make check` runs everything CI runs (lint, format check, tests, frontend build).
 
 ## Data sources and attribution
 
