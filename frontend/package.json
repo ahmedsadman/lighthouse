@@ -10,8 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource/dm-sans": "^6.0.0",
-    "@fontsource/jetbrains-mono": "^6.0.1",
+    "@fontsource/barlow": "^6.0.2",
+    "@fontsource/barlow-condensed": "^6.0.2",
     "preact": "^11.3.0",
     "preact-iso": "^2.12.2"
   },

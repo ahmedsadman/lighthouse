@@ -1,5 +1,3 @@
-import { relativeAgo } from "../time";
-
 export type Kind = "all" | "relocation" | "remote";
 
 const KINDS: { value: Kind; label: string }[] = [
@@ -15,10 +13,9 @@ interface Props {
   onMinYoe: (v: number | null) => void;
   hideViewed: boolean;
   onHideViewed: (v: boolean) => void;
-  lastUpdatedAt: string | null;
 }
 
-export function FilterBar({ kind, onKind, minYoe, onMinYoe, hideViewed, onHideViewed, lastUpdatedAt }: Props) {
+export function FilterBar({ kind, onKind, minYoe, onMinYoe, hideViewed, onHideViewed }: Props) {
   return (
     <div class="filter-bar">
       <div class="filter-left">
@@ -49,7 +46,6 @@ export function FilterBar({ kind, onKind, minYoe, onMinYoe, hideViewed, onHideVi
           Hide viewed
         </label>
       </div>
-      {lastUpdatedAt && relativeAgo(lastUpdatedAt) && <span class="updated num">Updated {relativeAgo(lastUpdatedAt)}</span>}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./app";
 
@@ -52,15 +52,15 @@ test("403 shows suspended notice only", async () => {
 test("logged-in user sees nav without Admin, and keepalive starts", async () => {
   const fn = mockFetch((_m, path) => (path === "/api/me" ? { status: 200, body: ME } : { status: 204 }));
   render(<App />);
-  await screen.findByRole("link", { name: "Settings" });
-  expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  await screen.findAllByRole("link", { name: "Settings" });
+  expect(screen.queryAllByRole("link", { name: /Admin/ })).toHaveLength(0);
   await waitFor(() => expect(fn).toHaveBeenCalledWith("/api/session/extend", expect.objectContaining({ method: "POST" })));
 });
 
 test("admin sees Admin link", async () => {
   mockFetch((_m, path) => (path === "/api/me" ? { status: 200, body: { ...ME, is_admin: true } } : { status: 204 }));
   render(<App />);
-  expect(await screen.findByRole("link", { name: "Admin" })).toBeInTheDocument();
+  expect(await screen.findAllByRole("link", { name: "Admin" })).toHaveLength(2);
 });
 
 const extendCalls = (fn: ReturnType<typeof mockFetch>) => fn.mock.calls.filter((c) => c[0] === "/api/session/extend").length;
@@ -89,7 +89,7 @@ test("login success navigates to / and starts keep-alive", async () => {
   fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
   expect(extendCalls(fn)).toBe(0);
   fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-  await screen.findByRole("link", { name: "Settings" });
+  await screen.findAllByRole("link", { name: "Settings" });
   await waitFor(() => expect(location.pathname).toBe("/"));
   await waitFor(() => expect(extendCalls(fn)).toBe(1));
 });
@@ -106,7 +106,7 @@ test("keep-alive stops on logout", async () => {
   try {
     const fn = mockFetch((_m, path) => (path === "/api/me" ? { status: 200, body: ME } : { status: 204 }));
     render(<App />);
-    await screen.findByRole("link", { name: "Settings" });
+    await screen.findAllByRole("link", { name: "Settings" });
     await waitFor(() => expect(extendCalls(fn)).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     fireEvent.click(screen.getByRole("button", { name: "Log out" }));
@@ -127,7 +127,7 @@ test("keep-alive stops and redirects when extend returns 401", async () => {
       return { status: 200, body: ME };
     });
     render(<App />);
-    await screen.findByRole("link", { name: "Settings" });
+    await screen.findAllByRole("link", { name: "Settings" });
     expired = true;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     await screen.findByRole("heading", { name: "Log in" });
@@ -182,4 +182,93 @@ test("logout survives a network failure", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   await screen.findByRole("heading", { name: "Log in" });
+});
+
+// ---- app shell ----
+
+const signedIn = (me: object = ME) =>
+  mockFetch((_m, path) => {
+    if (path === "/api/me") return { status: 200, body: me };
+    if (path.startsWith("/api/jobs")) return { status: 200, body: { items: [], total: 0 } };
+    if (path === "/api/session/extend") return { status: 204 };
+    return { status: 200, body: [] };
+  });
+
+test("shell: top tabs and bottom tabs both carry Jobs and Settings, marking the current page", async () => {
+  signedIn();
+  render(<App />);
+  const navs = await screen.findAllByRole("navigation", { name: "Main" });
+  expect(navs).toHaveLength(2);
+  for (const nav of navs) {
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Jobs", "Settings"]);
+    expect(within(nav).getByRole("link", { name: "Jobs" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
+  }
+  expect(document.querySelector(".tabbar")).not.toBeNull();
+});
+
+test("shell: admins get an Admin tab with the pending approvals count", async () => {
+  signedIn({ ...ME, is_admin: true, pending_approvals: 2 });
+  render(<App />);
+  const links = await screen.findAllByRole("link", { name: "Admin, 2 pending approvals" });
+  expect(links).toHaveLength(2);
+  expect(links[0]).toHaveAttribute("href", "/admin");
+});
+
+test("shell: no count when nobody is waiting", async () => {
+  signedIn({ ...ME, is_admin: true, pending_approvals: 0 });
+  render(<App />);
+  expect(await screen.findAllByRole("link", { name: "Admin" })).toHaveLength(2);
+});
+
+test("shell: run status from the last and next update", async () => {
+  const now = Date.now();
+  signedIn({ ...ME, last_updated_at: new Date(now - 14 * 3600000 - 60000).toISOString(), next_run_at: new Date(now + 32 * 3600000 + 60000).toISOString() });
+  render(<App />);
+  const status = await screen.findByTestId("run-status");
+  expect(status.textContent).toBe("Updated 14h ago · next in 32h");
+});
+
+test("shell: account menu shows the email, How it works and Log out", async () => {
+  signedIn();
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  expect(screen.getByText("a@b.co")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/about");
+  expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
+  expect(document.querySelector("footer")).toBeNull();
+});
+
+test("shell: boot shows the top bar and a busy skeleton, not a blank page", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  render(<App />);
+  expect(screen.getByRole("banner")).toHaveTextContent("Lighthouse");
+  expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByText("Loading…")).toBeInTheDocument();
+});
+
+test("shell: every page sets its document title", async () => {
+  signedIn();
+  render(<App />);
+  await waitFor(() => expect(document.title).toBe("Jobs · Lighthouse"));
+  fireEvent.click(within(screen.getAllByRole("navigation", { name: "Main" })[0]).getByRole("link", { name: "Settings" }));
+  await waitFor(() => expect(document.title).toBe("Settings · Lighthouse"));
+});
+
+test("shell: signed-out pages set their titles too", async () => {
+  history.replaceState({}, "", "/login");
+  mockFetch(() => ({ status: 401 }));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Log in" });
+  expect(document.title).toBe("Log in · Lighthouse");
+  expect(screen.queryAllByRole("navigation", { name: "Main" })).toHaveLength(0);
+});
+
+test("shell: the page container wraps every page in one main landmark", async () => {
+  signedIn();
+  render(<App />);
+  await screen.findByRole("heading", { name: "Jobs" });
+  expect(screen.getAllByRole("main")).toHaveLength(1);
+  expect(screen.getByRole("main")).toHaveClass("page");
 });

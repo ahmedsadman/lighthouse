@@ -1,6 +1,8 @@
+import { Page } from "../components/Page";
+
 export function About() {
   return (
-    <main class="page">
+    <Page title="About">
       <h1>About Lighthouse</h1>
       <p class="sub">A self-hosted job finder that collects postings from public sources and shows the ones that fit you.</p>
       <div class="card">
@@ -20,6 +22,6 @@ export function About() {
           </li>
         </ul>
       </div>
-    </main>
+    </Page>
   );
 }

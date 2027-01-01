@@ -348,3 +348,35 @@ test("run start failure stays visible after the reload and can be dismissed", as
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("admin sits in the shared page container and sets the document title", async () => {
+  setup();
+  await screen.findByRole("heading", { name: "Admin" });
+  expect(screen.getByRole("main")).toHaveClass("page");
+  expect(document.title).toBe("Admin · Lighthouse");
+});
+
+test("the top bar's pending count is refreshed when this list disagrees with it", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : [])));
+  const refresh = vi.fn(async () => {});
+  render(
+    <MeContext.Provider value={{ me: { ...ME, pending_approvals: 2 }, refresh, logout: async () => {} }}>
+      <Admin />
+    </MeContext.Provider>,
+  );
+  await screen.findByText("1 pending");
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+});
+
+test("no refresh when the pending counts agree", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : [])));
+  const refresh = vi.fn(async () => {});
+  render(
+    <MeContext.Provider value={{ me: { ...ME, pending_approvals: 1 }, refresh, logout: async () => {} }}>
+      <Admin />
+    </MeContext.Provider>,
+  );
+  await screen.findByText("1 pending");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(refresh).not.toHaveBeenCalled();
+});

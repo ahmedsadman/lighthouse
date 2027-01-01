@@ -12,6 +12,8 @@ export interface Me {
   citizenships: string[];
   next_run_at: string | null;
   last_updated_at: string | null;
+  /** Admins only: users waiting for approval. */
+  pending_approvals?: number | null;
 }
 
 /** The session: the signed-in user (null when anonymous or blocked) and the session actions. */

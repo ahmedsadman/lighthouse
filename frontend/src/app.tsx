@@ -2,6 +2,8 @@ import { LocationProvider, Route, Router, useLocation } from "preact-iso";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { ApiError, onUnauthorized, request, setAuthenticated } from "./api";
 import { Notice } from "./components/Notice";
+import { Page } from "./components/Page";
+import { TabBar } from "./components/TabBar";
 import { TopBar } from "./components/TopBar";
 import { Me, MeContext, useSession } from "./me";
 import { startSessionKeepAlive } from "./session";
@@ -16,11 +18,22 @@ type MeState = { kind: "loading" } | { kind: "anon" } | { kind: "blocked" } | { 
 
 const PUBLIC_PATHS = ["/login", "/register", "/about"];
 
-function Footer() {
+/** Startup: the bar and the outline of a page while the session is checked. */
+function Booting() {
   return (
-    <footer class="footer">
-      <a href="/about">About</a>
-    </footer>
+    <div class="app">
+      <TopBar />
+      <Page title="" busy>
+        <p class="vh" role="status">Loading…</p>
+        <div class="skeleton" aria-hidden="true">
+          <span class="sk sk-h" />
+          <span class="sk" />
+          <span class="sk sk-short" />
+          <span class="sk" />
+          <span class="sk sk-short" />
+        </div>
+      </Page>
+    </div>
   );
 }
 
@@ -92,15 +105,18 @@ function Shell() {
     if (state.kind === "anon" && !PUBLIC_PATHS.includes(path)) route("/login", true);
   }, [state.kind, path, route]);
 
-  if (state.kind === "loading") return <div class="shell" aria-busy="true" />;
+  if (state.kind === "loading") return <Booting />;
 
   if (state.kind === "blocked") {
     return (
-      <div class="shell">
-        <main class="card auth-card">
-          <Notice tone="red">Your account has been suspended or rejected.</Notice>
-          <button type="button" class="btn" onClick={() => void logout()}>Log out</button>
-        </main>
+      <div class="app">
+        <TopBar />
+        <Page title="Account blocked" class="auth">
+          <div class="card auth-card">
+            <Notice tone="red">Your account has been suspended or rejected.</Notice>
+            <button type="button" class="btn" onClick={() => void logout()}>Log out</button>
+          </div>
+        </Page>
       </div>
     );
   }
@@ -119,10 +135,10 @@ function Shell() {
 
   return (
     <MeContext.Provider value={session}>
-      <div class="shell">
-        {state.kind === "ok" && <TopBar />}
+      <div class={state.kind === "ok" ? "app with-tabbar" : "app"}>
+        <TopBar />
         {routes}
-        <Footer />
+        {state.kind === "ok" && <TabBar me={state.me} />}
       </div>
     </MeContext.Provider>
   );

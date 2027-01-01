@@ -41,3 +41,12 @@ export function formatDate(iso: string): string {
 export function hoursUntil(iso: string, now = Date.now(), min = 1): number {
   return Math.max(min, Math.round((new Date(iso).getTime() - now) / 3600000));
 }
+
+/** The shared run status for the top bar: ["Updated 14h ago", "next in 32h"]; parts are left out when unknown. */
+export function runStatus(lastIso: string | null, nextIso: string | null, now = Date.now()): string[] {
+  const valid = (iso: string | null): iso is string => !!iso && !Number.isNaN(new Date(iso).getTime());
+  const next = valid(nextIso) ? (new Date(nextIso).getTime() - now < 3600000 ? "<1h" : `${hoursUntil(nextIso, now)}h`) : null;
+  if (!valid(lastIso)) return next ? [`Next update in ${next}`] : [];
+  const updated = now - new Date(lastIso).getTime() < 60000 ? "Updated just now" : `Updated ${relativeAgo(lastIso, now)}`;
+  return next ? [updated, `next in ${next}`] : [updated];
+}

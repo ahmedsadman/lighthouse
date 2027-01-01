@@ -1,12 +1,30 @@
 import { useLocation } from "preact-iso";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useMe } from "../me";
+import { Me, useSession } from "../me";
+import { runStatus } from "../time";
+import { LinkLabel, mainLinks } from "./navLinks";
 
-export function TopBar() {
-  const { me, logout } = useMe();
+function RunStatus({ me }: { me: Me }) {
+  const parts = runStatus(me.last_updated_at, me.next_run_at);
+  if (!parts.length) return null;
+  return (
+    <p class="run-status" data-testid="run-status">
+      <span>{parts[0]}</span>
+      {parts[1] && (
+        <>
+          <span class="sep"> · </span>
+          <span>{parts[1]}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+function AccountMenu({ me, logout }: { me: Me; logout: () => Promise<void> }) {
   const { path } = useLocation();
   const [open, setOpen] = useState(false);
-  const navRef = useRef<HTMLElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
 
   const lastPath = useRef(path);
   useEffect(() => {
@@ -15,11 +33,16 @@ export function TopBar() {
       setOpen(false);
     }
   }, [path]);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
     const onDown = (e: MouseEvent) => {
-      if (!navRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
@@ -29,42 +52,59 @@ export function TopBar() {
     };
   }, [open]);
 
-  const links = [
-    { href: "/", label: "Jobs" },
-    { href: "/settings", label: "Settings" },
-    ...(me.is_admin ? [{ href: "/admin", label: "Admin" }] : []),
-  ];
   return (
-    <header class="top">
-      <a class="brand" href="/">
-        <span class="dot" aria-hidden="true" />
-        Lighthouse
-      </a>
-      <nav class="nav" ref={navRef} aria-label="Main">
-        {links.map((l) => (
-          <a key={l.href} href={l.href} class={path === l.href ? "on" : ""} aria-current={path === l.href ? "page" : undefined}>
-            {l.label}
-          </a>
-        ))}
-        <button
-          type="button"
-          class="avatar"
-          aria-label="Account menu"
-         
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {me.email.charAt(0).toUpperCase()}
-        </button>
-        {open && (
-          <div class="menu">
-            <div class="who">{me.email}</div>
-            <button type="button" onClick={() => void logout()}>
-              Log out
-            </button>
-          </div>
+    <div class="account" ref={wrap}>
+      <button
+        ref={button}
+        type="button"
+        class="account-btn"
+        aria-label="Account menu"
+        aria-expanded={open}
+        aria-controls="account-menu"
+        onClick={() => setOpen(!open)}
+      >
+        <span class="avatar" aria-hidden="true">{me.email.charAt(0).toUpperCase()}</span>
+      </button>
+      {open && (
+        <div class="menu" id="account-menu">
+          <p class="who">
+            <span>Signed in as</span>
+            <b>{me.email}</b>
+          </p>
+          <a href="/about">How it works</a>
+          <button type="button" onClick={() => void logout()}>
+            Log out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The app bar. Signed out (or while starting up) it carries only the wordmark. */
+export function TopBar() {
+  const { me, logout } = useSession();
+  const { path } = useLocation();
+  return (
+    <header class="topbar">
+      <div class="topbar-in">
+        <a class="wordmark" href="/">Lighthouse</a>
+        {me && (
+          <>
+            <nav class="topnav" aria-label="Main">
+              {mainLinks(me).map((l) => (
+                <a key={l.href} href={l.href} aria-current={path === l.href ? "page" : undefined}>
+                  <LinkLabel link={l} />
+                </a>
+              ))}
+            </nav>
+            <div class="topbar-end">
+              <RunStatus me={me} />
+              <AccountMenu me={me} logout={logout} />
+            </div>
+          </>
         )}
-      </nav>
+      </div>
     </header>
   );
 }

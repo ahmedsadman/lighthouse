@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, apiMessage, request } from "../api";
 import { Notice } from "../components/Notice";
+import { Page } from "../components/Page";
 import { useDebouncedSave, useMounted } from "../hooks";
 import { useMe } from "../me";
 import { formatStamp, hoursUntil } from "../time";
@@ -226,7 +227,7 @@ export function Settings() {
   ];
 
   return (
-    <main class="page settings">
+    <Page title="Settings" class="settings">
       <h1>Settings</h1>
       <p class="sub">Tell Lighthouse who you are and what you're looking for.</p>
       <Notice>
@@ -377,6 +378,6 @@ export function Settings() {
           </div>
         </div>
       </div>
-    </main>
+    </Page>
   );
 }

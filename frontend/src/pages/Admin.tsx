@@ -1,4 +1,6 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { Page } from "../components/Page";
+import { useSession } from "../me";
 import { AdminRuns } from "./AdminRuns";
 import { AdminUsers, useUsers } from "./AdminUsers";
 
@@ -12,6 +14,13 @@ export function Admin() {
   const [tab, setTab] = useState<Tab>(initialTab);
   const users = useUsers();
   const pending = users.users.filter((u) => u.status === "pending").length;
+  const { me, refresh } = useSession();
+
+  // Keep the pending count in the top bar in step with approvals made here (only when this list changes).
+  useEffect(() => {
+    if (users.loaded && me?.pending_approvals != null && me.pending_approvals !== pending) void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users.loaded, pending]);
 
   function select(t: Tab) {
     setTab(t);
@@ -19,7 +28,7 @@ export function Admin() {
   }
 
   return (
-    <div>
+    <Page title="Admin">
       <h1>Admin</h1>
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "users"} class={tab === "users" ? "on" : ""} onClick={() => select("users")}>
@@ -30,6 +39,6 @@ export function Admin() {
         </button>
       </div>
       {tab === "users" ? <AdminUsers state={users} /> : <AdminRuns />}
-    </div>
+    </Page>
   );
 }

@@ -3,6 +3,7 @@ import { request } from "../api";
 import { FilterBar, Kind } from "../components/FilterBar";
 import { JobRow, JobsTable } from "../components/JobsTable";
 import { Notice } from "../components/Notice";
+import { Page } from "../components/Page";
 import { useDebouncedSave, useLatestRequest } from "../hooks";
 import { useMe } from "../me";
 import { hoursUntil } from "../time";
@@ -106,7 +107,7 @@ export function Jobs() {
 
   if (pending) {
     return (
-      <main class="page">
+      <Page title="Jobs">
         <h1>Jobs</h1>
         <Notice tone="amber">
           ⏳ Your account is waiting for approval. You can set up your profile and searches now — jobs will appear after you're approved and the next update runs.
@@ -115,7 +116,7 @@ export function Jobs() {
           <p>Nothing to show yet.</p>
           <a class="btn primary" href="/settings">Set up my search</a>
         </div>
-      </main>
+      </Page>
     );
   }
 
@@ -123,7 +124,7 @@ export function Jobs() {
   const unfiltered = kind === "all" && !hideViewed && minYoe === null;
 
   return (
-    <main class="page">
+    <Page title="Jobs">
       <h1>Jobs</h1>
       <FilterBar
         kind={kind}
@@ -132,7 +133,6 @@ export function Jobs() {
         onMinYoe={changeMinYoe}
         hideViewed={hideViewed}
         onHideViewed={setHideViewed}
-        lastUpdatedAt={me.last_updated_at}
       />
       {error && (
         <Notice tone="red">
@@ -169,6 +169,6 @@ export function Jobs() {
           <button type="button" class="btn" onClick={() => void load(items.length)}>Load more</button>
         </div>
       )}
-    </main>
+    </Page>
   );
 }
