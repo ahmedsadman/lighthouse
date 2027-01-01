@@ -50,8 +50,8 @@ async def register(body: RegisterIn, db: AsyncSession = Depends(get_db)):
     db.add(User(email=body.email, password_hash=await run_in_threadpool(hash_password, body.password)))
     try:
         await db.commit()
-    except IntegrityError:
-        raise HTTPException(status_code=409, detail="Email already registered")
+    except IntegrityError as err:
+        raise HTTPException(status_code=409, detail="Email already registered") from err
     return StatusOut(status="pending")
 
 

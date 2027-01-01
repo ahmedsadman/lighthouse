@@ -40,7 +40,9 @@ async def close_board_jobs(db: AsyncSession, board_id: int, now: datetime) -> in
 
 
 async def record_board_result(db: AsyncSession, batch: FetchBatch, now: datetime, deactivate_after: int = 3) -> None:
-    """Update board health from a batch: success resets failures; only 404/410 count and may deactivate; transient failures change nothing the board."""
+    """Update board health from a batch.
+
+    Success resets failures; only 404/410 count and may deactivate; transient failures change nothing on the board."""
     if batch.board_id is None:
         return
     board = await db.get(AtsBoard, batch.board_id)

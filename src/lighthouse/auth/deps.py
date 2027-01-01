@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from typing import Any, TypeVar
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,15 +9,13 @@ from lighthouse.models import User
 
 COOKIE_NAME = "lh_session"
 
-M = TypeVar("M")
-
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
     async with request.app.state.session_factory() as db:
         yield db
 
 
-async def get_or_404(db: AsyncSession, model: type[M], pk: Any, detail: str) -> M:
+async def get_or_404[M](db: AsyncSession, model: type[M], pk: Any, detail: str) -> M:
     """`db.get(model, pk)`, raising 404 with `detail` when the row does not exist."""
     obj = await db.get(model, pk)
     if obj is None:

@@ -380,7 +380,7 @@ def _and_names() -> list[tuple[re.Pattern[str], str]]:
     """(pattern, canonical name) for country names containing "and", so "Trinidad & Tobago" or "St. Kitts and
     Nevis" are never split into segments; the canonical name has the "and" marked."""
     found = []
-    for code, entry in _countries().items():
+    for entry in _countries().values():
         for name in (entry["name"], *entry["aliases"]):
             parts = re.split(r"\s+and\s+", name)
             if len(parts) < 2:
