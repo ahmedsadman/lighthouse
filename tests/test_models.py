@@ -131,7 +131,14 @@ def test_migration_matches_models(tmp_path):
     # expression/partial indexes cannot be reflected by alembic on SQLite, so check them directly
     with eng.connect() as conn:
         idx = dict(conn.execute(sa.text("SELECT name, sql FROM sqlite_master WHERE type='index'")).all())
-    for name in ("ix_jobs_age", "ux_search_locations", "ix_jobs_pending", "ix_user_jobs_job", "ix_jobs_duplicate_of"):
+    for name in (
+        "ix_jobs_age",
+        "ux_search_locations",
+        "ix_jobs_pending",
+        "ix_user_jobs_job",
+        "ix_jobs_duplicate_of",
+        "ux_runs_one_active",
+    ):
         assert name in idx
     assert "COALESCE(posted_at, first_seen_at)" in idx["ix_jobs_age"]
     assert "WHERE cls_status = 'pending'" in idx["ix_jobs_pending"]
@@ -223,6 +230,48 @@ def test_migration_0004_adds_focus_to_existing_users(tmp_path):
         cols = [r[1] for r in conn.execute(sa.text("PRAGMA table_info(users)")).all()]
         assert "focus" not in cols and conn.execute(sa.text("SELECT count(*) FROM users")).scalar() == 3
     eng.dispose()
+
+
+def test_migration_0005_adds_the_index(tmp_path):
+    """0005 adds the partial unique index allowing at most one queued or running run; downgrading drops it."""
+    db = tmp_path / "old.db"
+    _alembic(db, "upgrade", "head")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    index_sql = sa.text("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'ux_runs_one_active'")
+    insert = "INSERT INTO runs (trigger, status) VALUES ('scheduled', '{}')"
+    with eng.begin() as conn:
+        sql = conn.execute(index_sql).scalar()
+        assert sql is not None and sql.startswith("CREATE UNIQUE INDEX")
+        assert "WHERE status IN ('queued', 'running')" in sql
+        conn.execute(sa.text(insert.format("queued")))
+        conn.execute(sa.text(insert.format("ok")))
+    with pytest.raises(IntegrityError), eng.begin() as conn:
+        conn.execute(sa.text(insert.format("running")))
+    eng.dispose()
+    _alembic(db, "downgrade", "0004")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        assert conn.execute(index_sql).scalar() is None
+        conn.execute(sa.text(insert.format("running")))
+    eng.dispose()
+
+
+async def test_second_active_run_is_rejected_by_the_database(session):
+    from lighthouse.models import Run
+
+    queued = Run(trigger="scheduled", status="queued")
+    session.add(queued)
+    await session.commit()
+    session.add(Run(trigger="manual", status="running"))
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+    session.add_all([Run(trigger="manual", status="ok"), Run(trigger="scheduled", status="failed")])
+    queued.status = "running"  # claiming the active run is not a second one
+    await session.commit()
+    session.add(Run(trigger="manual", status="queued"))
+    with pytest.raises(IntegrityError):
+        await session.commit()
 
 
 async def test_user_focus_defaults_to_both_and_is_checked(session):

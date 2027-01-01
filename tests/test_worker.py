@@ -65,16 +65,17 @@ async def test_manual_runs_do_not_shift_schedule(session):
 
 
 async def test_load_state_running_and_queued(session):
-    session.add_all(
-        [
-            Run(trigger="manual", status="running", started_at=NOW, heartbeat_at=NOW),
-            Run(trigger="manual", status="queued"),
-        ]
-    )
+    running = Run(trigger="manual", status="running", started_at=NOW, heartbeat_at=NOW)
+    session.add(running)
     await session.commit()
     st = await worker.load_state(session)
-    assert st.running_run_id is not None and st.queued_run_id is not None
-    assert st.running_heartbeat == NOW
+    assert (st.running_run_id, st.queued_run_id, st.running_heartbeat) == (running.id, None, NOW)
+    running.status = "ok"  # at most one run is queued or running at a time
+    queued = Run(trigger="manual", status="queued")
+    session.add(queued)
+    await session.commit()
+    st = await worker.load_state(session)
+    assert (st.running_run_id, st.queued_run_id, st.running_heartbeat) == (None, queued.id, None)
 
 
 # --- tick ---
@@ -124,6 +125,33 @@ async def test_tick_manual_uses_queued_row(engine, settings, fixed_now, runner):
     action = await _tick(settings, engine, runner)
     assert action[0] == "start" and action[2] == "manual"
     assert runner.calls == [action[1]]
+
+
+async def test_tick_waits_when_another_worker_created_the_run(engine, settings, fixed_now, runner, monkeypatch):
+    """Two workers overlap during a deploy: this one read an idle, due schedule just before the other started a run."""
+    async with make_session_factory(engine)() as db:
+        db.add(Run(trigger="scheduled", status="running", started_at=fixed_now.now, heartbeat_at=fixed_now.now))
+        await db.commit()
+
+    async def idle_and_due(db):
+        return SchedulerState(None, None, None, None)
+
+    monkeypatch.setattr(worker, "load_state", idle_and_due)
+    assert await _tick(settings, engine, runner) == ("wait",)
+    assert runner.calls == []
+    async with make_session_factory(engine)() as db:
+        runs = (await db.execute(select(Run))).scalars().all()
+    assert [(r.trigger, r.status) for r in runs] == [("scheduled", "running")]
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "manual"])
+async def test_create_run_inserts_a_queued_run_with_the_trigger(engine, fixed_now, trigger):
+    sf = make_session_factory(engine)
+    run_id = await worker._create_run(sf, trigger)
+    async with sf() as db:
+        run = await db.get(Run, run_id)
+    assert (run.trigger, run.status, run.queued_at) == (trigger, "queued", fixed_now.now)
+    assert await worker._create_run(sf, trigger) is None  # the index rejects a second active run
 
 
 async def test_tick_passes_stop_to_runner(engine, settings, fixed_now):
@@ -342,6 +370,20 @@ async def test_run_one_marks_queued_run_failed_and_exits_non_zero(engine, child_
     async with make_session_factory(engine)() as db:
         run = await db.get(Run, run.id)
     assert (run.status, run.error_summary) == ("failed", "RuntimeError: early")
+
+
+async def test_run_one_exits_zero_for_a_run_claimed_elsewhere(engine, child_env, fixed_now):
+    """Another worker's run process owns the run: exit 0, so the worker does not mark that run failed."""
+    t0 = fixed_now.now
+    async with make_session_factory(engine)() as db:
+        run = Run(trigger="manual", status="running", started_at=t0, heartbeat_at=t0)
+        db.add(run)
+        await db.commit()
+    fixed_now.advance(minutes=1)
+    assert await worker.run_one(run.id) == 0
+    async with make_session_factory(engine)() as db:
+        run = await db.get(Run, run.id)
+    assert (run.status, run.started_at, run.heartbeat_at, run.finished_at) == ("running", t0, t0, None)
 
 
 class FakeProcess:
