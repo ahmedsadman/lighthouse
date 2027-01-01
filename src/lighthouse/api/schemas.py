@@ -102,6 +102,11 @@ class TitleOut(BaseModel):
     title: str
 
 
+class JobPlace(BaseModel):
+    city: str | None
+    country: str | None  # ISO-2
+
+
 class JobRow(BaseModel):
     id: int
     url: str
@@ -122,8 +127,58 @@ class JobRow(BaseModel):
     viewed: bool
     closed: bool
     new: bool
+    # summary for the verdict line: the location to show (a target location when one matches) and counts,
+    # so long multi-country lists never travel with the list
+    place: JobPlace | None
+    locations_count: int
+    work_mode: str | None
+    remote_scope_type: str | None
+    remote_scope_count: int
 
 
 class JobsOut(BaseModel):
     items: list[JobRow]
     total: int
+    new_count: int = 0  # new jobs under the same filters
+    new_since: datetime | None = None  # when the run that made them new finished
+
+
+class JobEvidence(BaseModel):
+    relocation: str | None = None
+    visa: str | None = None
+
+
+class JobDetail(BaseModel):
+    id: int
+    url: str
+    titles: list[str]
+    company: str
+    locations: list[JobPlace]
+    location_raw: str | None
+    work_mode: str | None
+    remote_scope_type: str | None
+    remote_scope_values: list  # ISO-2 codes, region keys, or [from, to] UTC offset pairs
+    evidence: JobEvidence
+    visa_sponsorship: str | None
+    relocation_support: bool | None
+    requirements: list[str]
+    yoe_min: int | None
+    yoe_max: int | None
+    source: str
+    source_label: str
+    posted_at: datetime | None
+    posted_at_approx: bool
+    match_kind: str
+    badge: str
+    remote_label: str | None
+    viewed: bool
+    closed: bool
+    new: bool
+
+
+class JobIdsOut(BaseModel):
+    job_ids: list[int]
+
+
+class JobIdsIn(BaseModel):
+    job_ids: list[int] = Field(max_length=1000)
