@@ -1,0 +1,51 @@
+name: checks
+
+# The checks themselves, for the parts the caller asks for: `ci.yml` on pull requests, `deploy.yml`
+# on pushes to main.
+on:
+  workflow_call:
+    inputs:
+      backend:
+        type: boolean
+        default: true
+      frontend:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    if: inputs.backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv python install "$(cat .python-version)"
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  frontend:
+    if: inputs.frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm test
+      # tsc --noEmit && vite build: also the type check.
+      - run: npm run build
