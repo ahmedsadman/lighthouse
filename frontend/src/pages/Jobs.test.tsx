@@ -228,6 +228,13 @@ test("hide seen with nothing left is caught up", async () => {
   await waitFor(() => expect(location.search).toBe(""));
 });
 
+test("hide seen with nothing left is caught up when the kind comes from the focus", async () => {
+  setup([], { me: { ...ME, focus: "remote" }, url: "/?seen=hide" });
+  await screen.findByText("You're caught up");
+  expect(screen.getByText(/Every remote job in your list is seen/)).toBeInTheDocument();
+  expect(screen.queryByText("No jobs match these filters")).toBeNull();
+});
+
 test("a load error says what happened and retries", async () => {
   let fail = true;
   vi.stubGlobal("fetch", vi.fn(async () => (fail ? json({ detail: "Internal Server Error" }, 500) : json({ items: [job()], total: 1, new_count: 0, new_since: null }))));

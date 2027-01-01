@@ -7,7 +7,7 @@ import { useDebouncedSave, useLatestRequest, useMedia } from "../hooks";
 import { FilterControls, FilterSheet, FiltersButton, KindSwitch, SearchBox } from "../jobs/Filters";
 import { JobDetailPane, rowFromDetail } from "../jobs/JobDetailPane";
 import { JobEntry, JobListSkeleton } from "../jobs/JobList";
-import { JobDetail, JobRow, JobsPage, JobsQuery, Kind, newSinceLabel, parseJobsQuery, toJobsSearch } from "../jobs/model";
+import { JobDetail, JobRow, JobsPage, JobsQuery, Kind, emptyListState, newSinceLabel, parseJobsQuery, toJobsSearch } from "../jobs/model";
 import { useMe } from "../me";
 import { formatStamp, hoursUntil } from "../time";
 
@@ -389,12 +389,13 @@ function JobsBoard() {
       </div>
     );
     if (!items.length) {
-      const onlyHideSeen = state.hideSeen && state.kind === "all" && !q;
+      const empty = emptyListState(state, focus, minYoe);
       const filtered = state.kind !== "all" || state.hideSeen || !!q;
+      const kindWord = state.kind === "remote" ? "remote job" : state.kind === "relocation" ? "job abroad" : "job";
       return (
         <>
           {head}
-          {!filtered && minYoe === null ? (
+          {empty === "none" ? (
             <div class="jobs-state">
               <p class="state-title">No matches yet</p>
               <p>
@@ -404,10 +405,10 @@ function JobsBoard() {
               </p>
               <a class="btn" href="/settings">Check your search in Settings</a>
             </div>
-          ) : onlyHideSeen ? (
+          ) : empty === "caught-up" ? (
             <div class="jobs-state">
               <p class="state-title">You're caught up</p>
-              <p>Every job in your list is seen. {nextLine}</p>
+              <p>Every {kindWord} in your list is seen. {nextLine}</p>
               <button type="button" class="btn" onClick={() => setQuery({ hideSeen: false, job: null })}>Show seen jobs</button>
             </div>
           ) : (

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   JobRow,
   countryName,
+  emptyListState,
   formatYoe,
   newSinceLabel,
   parseJobsQuery,
@@ -201,5 +202,24 @@ describe("jobs query", () => {
         expect(parseJobsQuery(query, focus)).toEqual(s);
       }
     }
+  });
+});
+
+describe("empty list state", () => {
+  const q = (o: object = {}) => ({ kind: "all" as const, hideSeen: false, q: "", job: null, ...o });
+  test("no filters and no minimum experience: no matches yet", () => {
+    expect(emptyListState(q(), "both", null)).toBe("none");
+    expect(emptyListState(q(), "both", 3)).toBe("filtered");
+  });
+  test("only hide seen on the default view: caught up, also when the kind comes from the focus", () => {
+    expect(emptyListState(q({ hideSeen: true }), "both", null)).toBe("caught-up");
+    expect(emptyListState(q({ hideSeen: true, kind: "remote" }), "remote", null)).toBe("caught-up");
+    expect(emptyListState(q({ hideSeen: true, kind: "relocation" }), "relocation", 2)).toBe("caught-up");
+    expect(emptyListState(q({ hideSeen: true, kind: "all" }), "remote", null)).toBe("caught-up");
+  });
+  test("a kind other than the focus's, or a search, is a filter", () => {
+    expect(emptyListState(q({ hideSeen: true, kind: "relocation" }), "remote", null)).toBe("filtered");
+    expect(emptyListState(q({ hideSeen: true, q: " go " }), "both", null)).toBe("filtered");
+    expect(emptyListState(q({ kind: "remote" }), "remote", null)).toBe("filtered");
   });
 });

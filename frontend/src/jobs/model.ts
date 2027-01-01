@@ -270,6 +270,16 @@ export function parseJobsQuery(query: Record<string, string | undefined>, focus:
   };
 }
 
+/** Which empty state an empty list shows: "none" (no matches at all yet), "caught-up" (only hiding seen jobs on
+ * the default view, whether that is All or the kind the person's focus picks) or "filtered". */
+export function emptyListState(s: JobsQuery, focus: Focus, minYoe: number | null): "none" | "caught-up" | "filtered" {
+  const q = s.q.trim();
+  const defaultView = s.kind === "all" || s.kind === defaultKind(focus);
+  if (s.hideSeen && defaultView && !q) return "caught-up";
+  if (s.kind !== "all" || s.hideSeen || q || minYoe !== null) return "filtered";
+  return "none";
+}
+
 /** The URL search for `s`; the focus's own kind is the default and left out (so "All" is written when it isn't). */
 export function toJobsSearch(s: JobsQuery, focus: Focus = "both"): string {
   const p = new URLSearchParams();
