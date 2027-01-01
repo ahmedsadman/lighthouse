@@ -1,14 +1,7 @@
 services:
   web:
     build: .
-    command:
-      - sh
-      - -c
-      - >-
-        alembic upgrade head &&
-        exec uvicorn --factory lighthouse.api.app:app_from_env
-        --host 0.0.0.0 --port 8000 --workers 1
-        --proxy-headers --forwarded-allow-ips='*'
+    command: ["bin/web"]
     env_file: .env
     ports:
       - "${BIND_ADDR:-127.0.0.1}:8000:8000"
@@ -19,7 +12,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request as u, urllib.error as e\ntry: u.urlopen('http://127.0.0.1:8000/api/me')\nexcept e.HTTPError as x: raise SystemExit(0 if x.code == 401 else 1)\nraise SystemExit(1)"
+        - "import urllib.request as u; raise SystemExit(0 if u.urlopen('http://127.0.0.1:8000/status').status == 200 else 1)"
       interval: 10s
       timeout: 5s
       retries: 5

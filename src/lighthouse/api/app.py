@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from lighthouse.api import admin_routes, auth_routes, jobs_routes, settings_routes
+from lighthouse.api import admin_routes, auth_routes, jobs_routes, settings_routes, status_routes
 from lighthouse.auth.ratelimit import AUTH_MAX_REQUESTS, AUTH_WINDOW, RateLimiter
 from lighthouse.config import Settings, get_settings
 from lighthouse.db import make_engine, make_session_factory
@@ -22,6 +22,7 @@ def create_app(settings: Settings, session_factory, frontend_dist: Path = FRONTE
     app.include_router(settings_routes.countries_router)
     app.include_router(jobs_routes.router)
     app.include_router(admin_routes.router)
+    app.include_router(status_routes.router)
 
     if frontend_dist.is_dir():
         root = frontend_dist.resolve()

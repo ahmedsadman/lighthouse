@@ -17,6 +17,7 @@ COPY src/ src/
 RUN uv sync --frozen --no-dev
 
 COPY alembic.ini ./
+COPY bin/ bin/
 COPY migrations/ migrations/
 COPY --from=frontend /build/dist frontend/dist
 
@@ -24,6 +25,8 @@ RUN useradd --system --uid 1000 --home-dir /app lighthouse \
     && mkdir -p /app/data && chown lighthouse /app/data
 USER lighthouse
 
+ARG APP_VERSION=""
+ENV APP_VERSION=$APP_VERSION
 ENV PATH="/app/.venv/bin:$PATH" \
     LIGHTHOUSE_ALEMBIC_INI=/app/alembic.ini \
     LIGHTHOUSE_FRONTEND_DIST=/app/frontend/dist
