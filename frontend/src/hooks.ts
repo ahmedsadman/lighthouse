@@ -101,3 +101,18 @@ export function useDebouncedSave<T>(options: DebouncedSaveOptions<T>): Debounced
 
   return { schedule, saveNow, pending };
 }
+
+/** Whether a media query matches, kept up to date (false where matchMedia is missing, as in tests). */
+export function useMedia(query: string): boolean {
+  const get = () => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+  const [matches, setMatches] = useState(get);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(query);
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+}

@@ -49,3 +49,12 @@ export async function request<T = void>(method: string, path: string, body?: unk
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/** A message a person can act on, for a failed attempt to `action` ("load your jobs"): connection trouble, a
+ * server fault, or the server's own words for anything else. Never a bare status text. */
+export function humanError(e: unknown, action: string): string {
+  if (!(e instanceof ApiError)) return `Couldn't ${action}. Check your connection and try again.`;
+  if (e.status >= 500) return `Couldn't ${action}: something went wrong on the server. Try again in a minute.`;
+  if (e.status === 404) return `Couldn't ${action}: it's no longer in your list.`;
+  return e.message && e.message !== "Bad Request" ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}. Try again.`;
+}
