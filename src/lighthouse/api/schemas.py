@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
@@ -66,6 +66,7 @@ class MeOut(BaseModel):
     residence_country: str | None
     timezone: str | None
     min_yoe: int | None
+    focus: str
     citizenships: list[str]
     next_run_at: datetime | None
     last_updated_at: datetime | None
@@ -80,6 +81,10 @@ class ProfileIn(BaseModel):
 
 class MinYoeIn(BaseModel):
     min_yoe: int | None = Field(ge=0, le=40)
+
+
+class FocusIn(BaseModel):
+    focus: Literal["relocation", "remote", "both"]
 
 
 class LocationIn(BaseModel):

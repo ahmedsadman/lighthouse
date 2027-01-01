@@ -25,9 +25,10 @@ async def test_me_shape(client, make_user, session):
     body = r.json()
     assert set(body) == {
         "id", "email", "is_admin", "status", "residence_country", "timezone",
-        "min_yoe", "citizenships", "next_run_at", "last_updated_at", "pending_approvals",
+        "min_yoe", "focus", "citizenships", "next_run_at", "last_updated_at", "pending_approvals",
     }  # fmt: skip
     assert body["email"] == "u@example.com" and body["citizenships"] == []
+    assert body["focus"] == "both"  # new users look for both until they choose
     assert body["next_run_at"].startswith("2026-12-22T09:00:00")
     assert body["last_updated_at"].startswith("2026-12-20T09:10:00")
     assert body["pending_approvals"] is None  # only admins get the count
@@ -77,6 +78,26 @@ async def test_min_yoe(client, make_user):
     assert (await client.get("/api/me")).json()["min_yoe"] is None
     assert (await client.put("/api/me/min-yoe", json={"min_yoe": 41})).status_code == 422
     assert (await client.put("/api/me/min-yoe", json={"min_yoe": -1})).status_code == 422
+
+
+async def test_focus_roundtrip(client, make_user):
+    await login(client, make_user)
+    r = await client.put("/api/me/focus", json={"focus": "remote"})
+    assert r.status_code == 200 and r.json()["focus"] == "remote"  # answers with the updated /api/me
+    assert (await client.get("/api/me")).json()["focus"] == "remote"
+    assert (await client.put("/api/me/focus", json={"focus": "relocation"})).json()["focus"] == "relocation"
+    assert (await client.put("/api/me/focus", json={"focus": "both"})).json()["focus"] == "both"
+
+
+async def test_focus_rejects_unknown_values_422(client, make_user):
+    await login(client, make_user)
+    for body in ({"focus": "abroad"}, {"focus": "Remote"}, {"focus": None}, {}):
+        assert (await client.put("/api/me/focus", json=body)).status_code == 422
+    assert (await client.get("/api/me")).json()["focus"] == "both"
+
+
+async def test_focus_requires_auth(client):
+    assert (await client.put("/api/me/focus", json={"focus": "remote"})).status_code == 401
 
 
 async def test_locations_crud(client, make_user):

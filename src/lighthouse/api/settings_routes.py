@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse import scheduling
 from lighthouse.api.schemas import (
+    FocusIn,
     LocationIn,
     LocationOut,
     MeOut,
@@ -52,6 +53,7 @@ async def _me(db: AsyncSession, request: Request, user: User) -> MeOut:
         residence_country=user.residence_country,
         timezone=user.timezone,
         min_yoe=user.min_yoe,
+        focus=user.focus,
         citizenships=sorted(countries),
         next_run_at=await scheduling.next_run_at(db, interval),
         last_updated_at=await scheduling.last_finished_at(db),
@@ -81,6 +83,16 @@ async def put_min_yoe(
     body: MinYoeIn, request: Request, user: User = Depends(require_active), db: AsyncSession = Depends(get_db)
 ):
     user.min_yoe = body.min_yoe
+    await db.commit()
+    return await _me(db, request, user)
+
+
+@router.put("/focus", response_model=MeOut)
+async def put_focus(
+    body: FocusIn, request: Request, user: User = Depends(require_active), db: AsyncSession = Depends(get_db)
+):
+    """The Jobs page's default kind filter. Matching ignores it, so it applies at once (not from the next run)."""
+    user.focus = body.focus
     await db.commit()
     return await _me(db, request, user)
 

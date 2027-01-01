@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from lighthouse.db import Base, UTCDateTime
 
 NOW = text("CURRENT_TIMESTAMP")
+FOCUS_VALUES = ("relocation", "remote", "both")
 
 
 def _in(col: str, values: tuple[str, ...]) -> str:
@@ -20,6 +21,7 @@ class User(Base):
     __table_args__ = (
         CheckConstraint(_in("status", ("pending", "approved", "rejected", "suspended")), name="ck_users_status"),
         CheckConstraint("min_yoe IS NULL OR min_yoe >= 0", name="ck_users_min_yoe"),
+        CheckConstraint(_in("focus", FOCUS_VALUES), name="ck_users_focus"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -32,6 +34,8 @@ class User(Base):
     residence_country: Mapped[str | None]  # ISO-2
     timezone: Mapped[str | None]  # IANA
     min_yoe: Mapped[int | None]
+    # What the person is looking for; only the Jobs page's default kind filter follows it (matching does not).
+    focus: Mapped[str] = mapped_column(Text, server_default="both", default="both")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=NOW)
 
 

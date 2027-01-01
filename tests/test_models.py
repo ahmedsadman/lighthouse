@@ -164,6 +164,45 @@ def test_migration_0002_keeps_boards_and_accepts_discovered(tmp_path):
     eng.dispose()
 
 
+def test_migration_0004_adds_focus_to_existing_users(tmp_path):
+    """0003 is applied on running installs: 0004 adds users.focus in place, 'both' for every existing user."""
+    db = tmp_path / "old.db"
+    _alembic(db, "upgrade", "0003")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, password_hash, min_yoe) VALUES (3, 'a@b.co', 'h', 2)"))
+    eng.dispose()
+    _alembic(db, "upgrade", "head")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        row = conn.execute(sa.text("SELECT id, email, min_yoe, focus FROM users")).one()
+        assert tuple(row) == (3, "a@b.co", 2, "both")
+        conn.execute(sa.text("INSERT INTO users (email, password_hash, focus) VALUES ('r@b.co', 'h', 'remote')"))
+        conn.execute(sa.text("INSERT INTO users (email, password_hash, focus) VALUES ('m@b.co', 'h', 'relocation')"))
+    for bad in ("'abroad'", "NULL"):
+        with pytest.raises(IntegrityError), eng.begin() as conn:
+            conn.execute(sa.text(f"INSERT INTO users (email, password_hash, focus) VALUES ('x@b.co', 'h', {bad})"))
+    eng.dispose()
+    _alembic(db, "downgrade", "0003")
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        cols = [r[1] for r in conn.execute(sa.text("PRAGMA table_info(users)")).all()]
+        assert "focus" not in cols and conn.execute(sa.text("SELECT count(*) FROM users")).scalar() == 3
+    eng.dispose()
+
+
+async def test_user_focus_defaults_to_both_and_is_checked(session):
+    from lighthouse.models import User
+
+    u = User(email="f@b.co", password_hash="h")
+    session.add(u)
+    await session.flush()
+    assert u.focus == "both"
+    session.add(User(email="g@b.co", password_hash="h", focus="abroad"))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+
+
 async def test_board_origin_check_accepts_discovered(session):
     from lighthouse.models import AtsBoard
 
