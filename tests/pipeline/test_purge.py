@@ -54,10 +54,12 @@ async def test_purge_deletes_expired_sessions(session, fixed_now):
     u = User(email="a@b.c", password_hash="x")
     session.add(u)
     await session.commit()
-    session.add_all([
-        Session(id="old", user_id=u.id, expires_at=t0 - timedelta(minutes=1)),
-        Session(id="live", user_id=u.id, expires_at=t0 + timedelta(days=1)),
-    ])
+    session.add_all(
+        [
+            Session(id="old", user_id=u.id, expires_at=t0 - timedelta(minutes=1)),
+            Session(id="live", user_id=u.id, expires_at=t0 + timedelta(days=1)),
+        ]
+    )
     await session.commit()
     assert await purge_old(session, t0, R) == 0
     assert (await session.execute(select(Session.id))).scalars().all() == ["live"]

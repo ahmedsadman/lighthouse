@@ -60,9 +60,7 @@ class SchedulerState:
     last_scheduled_start: datetime | None
 
 
-def decide(
-    state: SchedulerState, now: datetime, interval: timedelta, stale_after: timedelta = STALE_AFTER
-) -> Action:
+def decide(state: SchedulerState, now: datetime, interval: timedelta, stale_after: timedelta = STALE_AFTER) -> Action:
     if state.running_run_id is not None:
         if state.running_heartbeat is None or now - state.running_heartbeat > stale_after:
             return ("recover", state.running_run_id)
@@ -79,9 +77,7 @@ async def load_state(db: AsyncSession) -> SchedulerState:
     running = (
         await db.execute(select(Run).where(Run.status == "running").order_by(Run.id).limit(1))
     ).scalar_one_or_none()
-    queued_id = (
-        await db.execute(select(func.min(Run.id)).where(Run.status == "queued"))
-    ).scalar_one()
+    queued_id = (await db.execute(select(func.min(Run.id)).where(Run.status == "queued"))).scalar_one()
     heartbeat = None
     if running is not None:
         heartbeat = running.heartbeat_at or running.started_at or running.queued_at
@@ -142,7 +138,9 @@ async def _fail_if_queued(session_factory: async_sessionmaker[AsyncSession], run
             await db.execute(
                 update(Run)
                 .where(Run.id == run_id, Run.status == "queued")
-                .values(status="failed", finished_at=clock.utcnow(), error_summary=f"{type(exc).__name__}: {exc}"[:1000])
+                .values(
+                    status="failed", finished_at=clock.utcnow(), error_summary=f"{type(exc).__name__}: {exc}"[:1000]
+                )
             )
             await db.commit()
     except Exception:
@@ -209,9 +207,7 @@ class ChildProcessRunner:
         self._poll = poll_seconds
 
     async def __call__(self, run_id: int, stop: asyncio.Event) -> None:
-        proc = self._context.Process(
-            target=self._target, args=(run_id,), name=f"lighthouse-run-{run_id}", daemon=True
-        )
+        proc = self._context.Process(target=self._target, args=(run_id,), name=f"lighthouse-run-{run_id}", daemon=True)
         proc.start()
         log.info("run %d started in process %s", run_id, proc.pid)
         stopped = False
@@ -320,8 +316,13 @@ def default_sources() -> list["Source"]:
     from lighthouse.sources.wwr import WWRSource
 
     return [
-        GreenhouseSource(), AshbySource(), LeverSource(),
-        HimalayasSource(), ArbeitnowSource(), HNSource(), WWRSource(),
+        GreenhouseSource(),
+        AshbySource(),
+        LeverSource(),
+        HimalayasSource(),
+        ArbeitnowSource(),
+        HNSource(),
+        WWRSource(),
     ]
 
 
@@ -342,8 +343,11 @@ async def run_one(run_id: int) -> int:
     http = make_llm_client()  # sources build their own client per run
     try:
         llm = LLMClient(
-            settings.openrouter_api_key, settings.openrouter_model, http,
-            reasoning=settings.openrouter_reasoning, provider_sort=settings.openrouter_provider_sort,
+            settings.openrouter_api_key,
+            settings.openrouter_model,
+            http,
+            reasoning=settings.openrouter_reasoning,
+            provider_sort=settings.openrouter_provider_sort,
         )
         try:
             await execute_run(

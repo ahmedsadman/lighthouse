@@ -18,21 +18,53 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse.matching.index import TitleIndex, build_index, count_words, match_title
 from lighthouse.matching.normalize import chip_key, chip_vocabulary
-from lighthouse.models import (AtsBoard, Job, SearchLocation, SearchTitle, TitleChip, TitleWordCount, User,
-                               UserCitizenship, UserJob)
+from lighthouse.models import (
+    AtsBoard,
+    Job,
+    SearchLocation,
+    SearchTitle,
+    TitleChip,
+    TitleWordCount,
+    User,
+    UserCitizenship,
+    UserJob,
+)
 from lighthouse.pipeline.boards import add_discovered, discover, refresh_dataset
 from lighthouse.pipeline.closure import close_missing, record_board_result
 from lighthouse.pipeline.dedup import dedup_key
 from lighthouse.pipeline.eligibility import ClassifiedJob, UserProfile, evaluate, location_facts, location_keep
 from lighthouse.pipeline.gate import gate_prepped, join_prepped, prep, remote_match
-from lighthouse.pipeline.llm import (Classification, JobForLLM, LLMClient, LLMJobError, LLMStopError,
-                                    LLMTransientError, LLMUsage)
+from lighthouse.pipeline.llm import (
+    Classification,
+    JobForLLM,
+    LLMClient,
+    LLMJobError,
+    LLMStopError,
+    LLMTransientError,
+    LLMUsage,
+)
 from lighthouse.pipeline.purge import purge_old
-from lighthouse.pipeline.store import (CHUNK, CLS_FACTS, content_hash, listing_hashes, lookup_known, purged_keys,
-                                      touch_seen, upsert_jobs)
+from lighthouse.pipeline.store import (
+    CHUNK,
+    CLS_FACTS,
+    content_hash,
+    listing_hashes,
+    lookup_known,
+    purged_keys,
+    touch_seen,
+    upsert_jobs,
+)
 from lighthouse.sources.ats_import import SUPPORTED_ATS
-from lighthouse.sources.base import (ARBEITNOW_VISA_TAG, BoardRef, FetchBatch, FetchContext, RawJob, Source,
-                                     describer, within_lookback)
+from lighthouse.sources.base import (
+    ARBEITNOW_VISA_TAG,
+    BoardRef,
+    FetchBatch,
+    FetchContext,
+    RawJob,
+    Source,
+    describer,
+    within_lookback,
+)
 from lighthouse.sources.http import make_client
 
 log = logging.getLogger(__name__)
@@ -47,8 +79,18 @@ GATE_YIELD_EVERY = 200  # let heartbeats and the API run during long gate loops
 # Source tags that change gate/eligibility outcomes; seeing one added to a known job re-evaluates it.
 ELIGIBILITY_TAGS = frozenset({ARBEITNOW_VISA_TAG})
 
-FUNNEL_KEYS = ("fetched", "unchanged", "new_or_changed", "title_match", "retried", "gate_passed", "classified",
-               "dup_reused", "new_user_rows", "users_with_new")
+FUNNEL_KEYS = (
+    "fetched",
+    "unchanged",
+    "new_or_changed",
+    "title_match",
+    "retried",
+    "gate_passed",
+    "classified",
+    "dup_reused",
+    "new_user_rows",
+    "users_with_new",
+)
 
 T = TypeVar("T")
 
@@ -161,11 +203,30 @@ class Candidate:
     _description_z: bytes | None = None
 
     @classmethod
-    def from_raw(cls, job_id: int, job: RawJob, users: set[int], chash: str, dkey: str | None,
-                 tags: tuple[str, ...] | None = None) -> "Candidate":
+    def from_raw(
+        cls,
+        job_id: int,
+        job: RawJob,
+        users: set[int],
+        chash: str,
+        dkey: str | None,
+        tags: tuple[str, ...] | None = None,
+    ) -> "Candidate":
         """A candidate for a job fetched this run (gate pending, description already in memory)."""
-        return cls(job_id, job.source, job.title, job.company, job.location, job.remote_flag,
-                   job.tags if tags is None else tags, chash, dkey, "pending", users, _description=job.description)
+        return cls(
+            job_id,
+            job.source,
+            job.title,
+            job.company,
+            job.location,
+            job.remote_flag,
+            job.tags if tags is None else tags,
+            chash,
+            dkey,
+            "pending",
+            users,
+            _description=job.description,
+        )
 
     @property
     def description(self) -> str:
@@ -222,10 +283,14 @@ async def expand_variants(db: AsyncSession, ctx: RunContext) -> None:
     """LLM variants for approved users' titles that have no `origin='llm'` chips yet (CLASSIFY_CONCURRENCY calls
     at a time; each title's chips are committed as soon as they arrive)."""
     has_llm_chip = exists().where(TitleChip.title_id == SearchTitle.id, TitleChip.origin == "llm")
-    rows = (await db.execute(
-        select(SearchTitle.id, SearchTitle.title).join(User, User.id == SearchTitle.user_id)
-        .where(User.status == "approved", ~has_llm_chip).order_by(SearchTitle.id)
-    )).all()
+    rows = (
+        await db.execute(
+            select(SearchTitle.id, SearchTitle.title)
+            .join(User, User.id == SearchTitle.user_id)
+            .where(User.status == "approved", ~has_llm_chip)
+            .order_by(SearchTitle.id)
+        )
+    ).all()
     known: dict[int, set[str]] = {title_id: set() for title_id, _ in rows}
     for chunk in _chunks(list(known)):
         for title_id, key in await db.execute(
@@ -290,26 +355,35 @@ async def build_indexes(db: AsyncSession) -> Indexes:
         citizenships[user_id].add(country)
     for user_id, country, city in await db.execute(
         select(SearchLocation.user_id, SearchLocation.country, SearchLocation.city)
-        .where(SearchLocation.user_id.in_(ids)).order_by(SearchLocation.id)
+        .where(SearchLocation.user_id.in_(ids))
+        .order_by(SearchLocation.id)
     ):
         targets[user_id].append((country, city))
-    titles = (await db.execute(
-        select(SearchTitle.id, SearchTitle.user_id, SearchTitle.title).where(SearchTitle.user_id.in_(ids))
-    )).all()
+    titles = (
+        await db.execute(
+            select(SearchTitle.id, SearchTitle.user_id, SearchTitle.title).where(SearchTitle.user_id.in_(ids))
+        )
+    ).all()
     chips = [(user_id, title_id, title) for title_id, user_id, title in titles]  # the typed title is a variant
-    chips += (await db.execute(
-        select(SearchTitle.user_id, TitleChip.title_id, TitleChip.chip)
-        .join(SearchTitle, SearchTitle.id == TitleChip.title_id).where(SearchTitle.user_id.in_(ids))
-    )).all()
+    chips += (
+        await db.execute(
+            select(SearchTitle.user_id, TitleChip.title_id, TitleChip.chip)
+            .join(SearchTitle, SearchTitle.id == TitleChip.title_id)
+            .where(SearchTitle.user_id.in_(ids))
+        )
+    ).all()
     word_freq = dict((await db.execute(select(TitleWordCount.word, TitleWordCount.count))).all())
     boards = await db.execute(
-        select(AtsBoard.id, AtsBoard.ats, AtsBoard.slug, AtsBoard.host).where(AtsBoard.active.is_(True))
-        .order_by(AtsBoard.id))
+        select(AtsBoard.id, AtsBoard.ats, AtsBoard.slug, AtsBoard.host)
+        .where(AtsBoard.active.is_(True))
+        .order_by(AtsBoard.id)
+    )
     return Indexes(
         titles=build_index(chips, word_freq),
         profiles={
-            u.id: UserProfile(u.id, u.residence_country, u.timezone, frozenset(citizenships[u.id]),
-                              tuple(targets[u.id]))
+            u.id: UserProfile(
+                u.id, u.residence_country, u.timezone, frozenset(citizenships[u.id]), tuple(targets[u.id])
+            )
             for u in users
         },
         typed_titles=sorted({title.casefold(): title for _, _, title in titles}.values()),
@@ -322,17 +396,35 @@ async def build_indexes(db: AsyncSession) -> Indexes:
 # ─── 4–7. Fetch, identity dedup, title match, store ─────────────────────
 
 
-async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sources: Sequence[Source],
-                          lookback: timedelta, himalayas_key: str, board_concurrency: int = 1) -> list[Candidate]:
+async def fetch_and_store(
+    db: AsyncSession,
+    ctx: RunContext,
+    idx: Indexes,
+    sources: Sequence[Source],
+    lookback: timedelta,
+    himalayas_key: str,
+    board_concurrency: int = 1,
+) -> list[Candidate]:
     """Stream all sources; store title-matched new/changed jobs and touch known ones. Returns the candidates."""
     candidates: dict[int, Candidate] = {}
     seen: set[tuple[str, str]] = set()
     async with make_client() as http:
-        fctx = FetchContext(http, idx.boards, idx.typed_titles, idx.countries, lookback, ctx.now, himalayas_key,
-                            residence_countries=idx.residences, board_concurrency=board_concurrency)
+        fctx = FetchContext(
+            http,
+            idx.boards,
+            idx.typed_titles,
+            idx.countries,
+            lookback,
+            ctx.now,
+            himalayas_key,
+            residence_countries=idx.residences,
+            board_concurrency=board_concurrency,
+        )
         for source in sources:
-            stats = ctx.sources.setdefault(source.name, {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0,
-                                                         "rate_limited": 0, "seconds": 0.0})
+            stats = ctx.sources.setdefault(
+                source.name,
+                {"fetched": 0, "new_or_changed": 0, "matched": 0, "errors": 0, "rate_limited": 0, "seconds": 0.0},
+            )
             describe = describer(source)
             if describe is not None:
                 stats.setdefault("described", 0)
@@ -352,10 +444,19 @@ async def fetch_and_store(db: AsyncSession, ctx: RunContext, idx: Indexes, sourc
 def _log_source_summary(name: str, stats: dict) -> None:
     """One line per source; rate limits are reported here rather than per board (those are debug logs)."""
     level = logging.WARNING if stats["rate_limited"] else logging.INFO
-    described = (f", {stats['described']} described, {stats['describe_errors']} describe errors"
-                 if "described" in stats else "")
-    log.log(level, "source %s: %d jobs fetched, %d errors, %d rate-limited (HTTP 429 after retries)%s, %.0fs",
-            name, stats["fetched"], stats["errors"], stats["rate_limited"], described, stats["seconds"])
+    described = (
+        f", {stats['described']} described, {stats['describe_errors']} describe errors" if "described" in stats else ""
+    )
+    log.log(
+        level,
+        "source %s: %d jobs fetched, %d errors, %d rate-limited (HTTP 429 after retries)%s, %.0fs",
+        name,
+        stats["fetched"],
+        stats["errors"],
+        stats["rate_limited"],
+        described,
+        stats["seconds"],
+    )
 
 
 async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> AsyncIterator[FetchBatch]:
@@ -373,9 +474,17 @@ async def _safe_batches(source: Source, fctx: FetchContext, stats: dict) -> Asyn
             await batches.aclose()
 
 
-async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: FetchBatch, stats: dict,
-                       seen: set[tuple[str, str]], candidates: dict[int, Candidate], lookback: timedelta,
-                       describe: Describe | None = None) -> None:
+async def _store_batch(
+    db: AsyncSession,
+    ctx: RunContext,
+    idx: Indexes,
+    batch: FetchBatch,
+    stats: dict,
+    seen: set[tuple[str, str]],
+    candidates: dict[int, Candidate],
+    lookback: timedelta,
+    describe: Describe | None = None,
+) -> None:
     if batch.error:
         stats["errors"] += 1
     if batch.status == 429:
@@ -402,16 +511,19 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     known = await lookup_known(db, list(keyed))
     # Known keys were never purged, and unknown ones outside the lookback are dropped below anyway.
     purged = await purged_keys(
-        db, [k for k, j in keyed.items() if k not in known and within_lookback(j, ctx.now, lookback)])
+        db, [k for k, j in keyed.items() if k not in known and within_lookback(j, ctx.now, lookback)]
+    )
 
     touch: list[int] = []
     unchanged_known: dict[int, RawJob] = {}
     listings: dict[int, str] = {}  # described known jobs found unchanged: fingerprint stored with the touch
     if any(j.description is None for j in keyed.values()):
-        stored = await listing_hashes(db, [known[k][0] for k, j in keyed.items()
-                                           if j.description is None and k in known])
-        keyed = await _resolve_deferred(ctx, idx, keyed, known, purged, lookback, stats, describe, stored, touch,
-                                        unchanged_known)
+        stored = await listing_hashes(
+            db, [known[k][0] for k, j in keyed.items() if j.description is None and k in known]
+        )
+        keyed = await _resolve_deferred(
+            ctx, idx, keyed, known, purged, lookback, stats, describe, stored, touch, unchanged_known
+        )
     store: list[tuple[RawJob, set[int]]] = []
     hashes: dict[tuple[str, str], str] = {}  # each content hash is computed once
     for key, job in keyed.items():
@@ -455,16 +567,26 @@ async def _store_batch(db: AsyncSession, ctx: RunContext, idx: Indexes, batch: F
     ids = await upsert_jobs(db, [job for job, _ in store], ctx.now, hashes) if store else {}
     for job, users in store:
         key = (job.source, job.source_job_id)
-        candidates[ids[key]] = Candidate.from_raw(ids[key], job, users, hashes[key],
-                                                  dedup_key(job.company, job.title, job.location))
+        candidates[ids[key]] = Candidate.from_raw(
+            ids[key], job, users, hashes[key], dedup_key(job.company, job.title, job.location)
+        )
     if batch.complete and batch.board_id is not None and not skipped_urls:
         ctx.complete_boards.append(batch.board_id)
 
 
-async def _resolve_deferred(ctx: RunContext, idx: Indexes, keyed: dict[Key, RawJob], known: dict[Key, tuple[int, str]],
-                            purged: set[Key], lookback: timedelta, stats: dict, describe: Describe | None,
-                            stored_listings: dict[int, str | None], touch: list[int],
-                            unchanged_known: dict[int, RawJob]) -> dict[Key, RawJob]:
+async def _resolve_deferred(
+    ctx: RunContext,
+    idx: Indexes,
+    keyed: dict[Key, RawJob],
+    known: dict[Key, tuple[int, str]],
+    purged: set[Key],
+    lookback: timedelta,
+    stats: dict,
+    describe: Describe | None,
+    stored_listings: dict[int, str | None],
+    touch: list[int],
+    unchanged_known: dict[int, RawJob],
+) -> dict[Key, RawJob]:
     """Deferred jobs (listed without a description): title-match first and describe only what is needed.
 
     - nobody wants it: known → touched (kept open, stored snapshot kept; counted unchanged), new → not stored;
@@ -510,8 +632,7 @@ async def _resolve_deferred(ctx: RunContext, idx: Indexes, keyed: dict[Key, RawJ
     return resolved
 
 
-async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
-                         seen: dict[int, RawJob]) -> list[Candidate]:
+async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes, seen: dict[int, RawJob]) -> list[Candidate]:
     """Known, unchanged jobs: merge newly observed source tags, deliver classified jobs to title-matched users
     who have no row yet (users approved or titles added since; no LLM), and return gate-failed jobs that gained
     an eligibility tag as candidates to re-gate. Pending jobs are retried by `load_pending`."""
@@ -521,8 +642,10 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
     deliver: dict[int, set[int]] = {}
     for chunk in _chunks(wanted):
         rows = await db.execute(
-            select(Job.id, Job.cls_status, Job.gate_status, Job.source_tags, Job.dedup_key, Job.content_hash)
-            .where(Job.id.in_(chunk)))
+            select(Job.id, Job.cls_status, Job.gate_status, Job.source_tags, Job.dedup_key, Job.content_hash).where(
+                Job.id.in_(chunk)
+            )
+        )
         for job_id, cls_status, gate_status, stored_tags, dkey, chash in rows:
             job, users = seen[job_id], owners[job_id]
             added = [t for t in job.tags if t not in (stored_tags or ())]
@@ -533,8 +656,11 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
             if cls_status == "done":
                 deliver[job_id] = users
             elif gate_status == "failed" and ELIGIBILITY_TAGS.intersection(added):
-                await db.execute(update(Job).where(Job.id == job_id).values(
-                    gate_status="pending", gate_paths=[], cls_status="pending"))
+                await db.execute(
+                    update(Job)
+                    .where(Job.id == job_id)
+                    .values(gate_status="pending", gate_paths=[], cls_status="pending")
+                )
                 c = Candidate.from_raw(job_id, job, users, chash, dkey, tags=(*(stored_tags or ()), *added))
                 if job.description is None:  # deferred, same listing: the stored description is current
                     c._description_z = (await _descriptions_z(db, [job_id]))[job_id]
@@ -547,17 +673,43 @@ async def _refresh_known(db: AsyncSession, ctx: RunContext, idx: Indexes,
 async def load_pending(db: AsyncSession, ctx: RunContext, idx: Indexes, exclude: set[int]) -> list[Candidate]:
     """Pending jobs from earlier runs that still title-match an approved user (retried every run). Descriptions
     are loaded only where needed: HN posts (matched on their text) and the jobs that matched."""
-    rows = [row for row in await db.execute(
-        select(Job.id, Job.source, Job.title_raw, Job.company_raw, Job.location_raw, Job.source_remote_flag,
-               Job.source_tags, Job.content_hash, Job.dedup_key, Job.gate_status)
-        .where(Job.cls_status == "pending", Job.gate_status != "failed", Job.closed_at.is_(None))
-        .order_by(Job.id)
-    ) if row.id not in exclude]
+    rows = [
+        row
+        for row in await db.execute(
+            select(
+                Job.id,
+                Job.source,
+                Job.title_raw,
+                Job.company_raw,
+                Job.location_raw,
+                Job.source_remote_flag,
+                Job.source_tags,
+                Job.content_hash,
+                Job.dedup_key,
+                Job.gate_status,
+            )
+            .where(Job.cls_status == "pending", Job.gate_status != "failed", Job.closed_at.is_(None))
+            .order_by(Job.id)
+        )
+        if row.id not in exclude
+    ]
     blobs = await _descriptions_z(db, [row.id for row in rows if row.source == "hn"])
     found: list[Candidate] = []
     for job_id, source, title, company, location, flag, tags, chash, dkey, gate_status in rows:
-        c = Candidate(job_id, source, title, company, location, flag, tuple(tags or ()), chash, dkey, gate_status,
-                      set(), _description_z=blobs.get(job_id))
+        c = Candidate(
+            job_id,
+            source,
+            title,
+            company,
+            location,
+            flag,
+            tuple(tags or ()),
+            chash,
+            dkey,
+            gate_status,
+            set(),
+            _description_z=blobs.get(job_id),
+        )
         c.users = _owners(c, idx.titles)
         if c.users:
             found.append(c)
@@ -578,8 +730,9 @@ async def _descriptions_z(db: AsyncSession, job_ids: list[int]) -> dict[int, byt
 # ─── 8–9. Location pre-filter and keyword gate ──────────────────────────
 
 
-async def gate_candidates(db: AsyncSession, ctx: RunContext, idx: Indexes,
-                          candidates: list[Candidate]) -> list[Candidate]:
+async def gate_candidates(
+    db: AsyncSession, ctx: RunContext, idx: Indexes, candidates: list[Candidate]
+) -> list[Candidate]:
     """Candidates passing the pre-filter for some title-matched user and the keyword gate (stored on the job)."""
     passed: list[Candidate] = []
     updates: list[dict] = []  # gate results, written in one executemany before each commit
@@ -656,8 +809,11 @@ async def reuse_duplicates(db: AsyncSession, ctx: RunContext, idx: Indexes, cand
         if orig is None:
             continue
         values = {name: getattr(orig, name) for name in CLS_FACTS} | {
-            "duplicate_of": orig.id, "cls_status": "done", "cls_content_hash": c.content_hash,
-            "classified_at": ctx.now, "cls_error": None,
+            "duplicate_of": orig.id,
+            "cls_status": "done",
+            "cls_content_hash": c.content_hash,
+            "classified_at": ctx.now,
+            "cls_error": None,
         }
         await db.execute(update(Job).where(Job.id == c.job_id).values(**values))
         await deliver_job(db, ctx, idx, c)
@@ -715,10 +871,11 @@ async def _record_error(db: AsyncSession, c: Candidate, error: str, counts: bool
     a transient one leaves the attempts alone."""
     values: dict = {"cls_error": error[:500]}
     if counts:
-        values |= {"cls_attempts": Job.cls_attempts + 1,
-                   "cls_status": case((Job.cls_attempts + 1 >= MAX_CLS_ATTEMPTS, "failed"), else_="pending")}
-    attempts = await db.scalar(
-        update(Job).where(Job.id == c.job_id).values(**values).returning(Job.cls_attempts))
+        values |= {
+            "cls_attempts": Job.cls_attempts + 1,
+            "cls_status": case((Job.cls_attempts + 1 >= MAX_CLS_ATTEMPTS, "failed"), else_="pending"),
+        }
+    attempts = await db.scalar(update(Job).where(Job.id == c.job_id).values(**values).returning(Job.cls_attempts))
     await db.commit()
     if counts:
         log.warning("classification failed for job %d (attempt %d): %s", c.job_id, attempts, error)
@@ -746,17 +903,24 @@ def _classification_values(cls: Classification) -> dict:
     }
 
 
-async def _save_classification(db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate,
-                               cls: Classification) -> None:
+async def _save_classification(
+    db: AsyncSession, ctx: RunContext, idx: Indexes, c: Candidate, cls: Classification
+) -> None:
     values = _classification_values(cls) | {
-        "cls_status": "done", "cls_content_hash": c.content_hash, "classified_at": ctx.now, "cls_error": None,
+        "cls_status": "done",
+        "cls_content_hash": c.content_hash,
+        "classified_at": ctx.now,
+        "cls_error": None,
         "duplicate_of": None,
     }
     if cls.posted_date is not None:  # only fills a date the source did not give
         stated = datetime(cls.posted_date.year, cls.posted_date.month, cls.posted_date.day, tzinfo=UTC)
         if stated <= ctx.now + timedelta(days=1):
-            await db.execute(update(Job).where(Job.id == c.job_id, Job.posted_at.is_(None))
-                             .values(posted_at=stated, posted_at_approx=False))
+            await db.execute(
+                update(Job)
+                .where(Job.id == c.job_id, Job.posted_at.is_(None))
+                .values(posted_at=stated, posted_at_approx=False)
+            )
     await db.execute(update(Job).where(Job.id == c.job_id).values(**values))
     await deliver_job(db, ctx, idx, c)
     await db.commit()
@@ -767,7 +931,8 @@ async def pending_count(db: AsyncSession, candidates: list[Candidate]) -> int:
     total = 0
     for chunk in _chunks(ids):
         total += await db.scalar(
-            select(func.count()).select_from(Job).where(Job.id.in_(chunk), Job.cls_status == "pending"))
+            select(func.count()).select_from(Job).where(Job.id.in_(chunk), Job.cls_status == "pending")
+        )
     return total
 
 
@@ -793,8 +958,16 @@ def _new_rows(ctx: RunContext, idx: Indexes, job: ClassifiedJob, target: int, us
     for user_id in sorted(users):
         result = evaluate(job, idx.profiles[user_id], ctx.now)
         if result is not None:
-            rows.append({"user_id": user_id, "job_id": target, "match_kind": result.match_kind,
-                         "remote_label": result.remote_label, "run_id": ctx.run_id, "first_shown_at": ctx.now})
+            rows.append(
+                {
+                    "user_id": user_id,
+                    "job_id": target,
+                    "match_kind": result.match_kind,
+                    "remote_label": result.remote_label,
+                    "run_id": ctx.run_id,
+                    "first_shown_at": ctx.now,
+                }
+            )
     return rows
 
 

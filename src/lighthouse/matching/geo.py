@@ -343,10 +343,34 @@ def major_city_countries(text: str | None) -> frozenset[str]:
 # Segment separators of a multi-location string ("San Francisco, CA; London, UK", "Remote, US/CA").
 _SEGMENT_SEP = re.compile(r"[;|/\n&]|\s(?:and|or)\s", re.IGNORECASE)
 # Words of a segment that names no place ("Remote", "Hybrid", "On-site"): such a segment is skipped.
-_WORKPLACE_WORDS = frozenset({
-    "remote", "hybrid", "onsite", "on", "site", "office", "in", "person", "home", "based", "work", "from", "wfh",
-    "fully", "first", "friendly", "flexible", "only", "telecommute", "virtual", "100", "hq", "headquarters", "the",
-})
+_WORKPLACE_WORDS = frozenset(
+    {
+        "remote",
+        "hybrid",
+        "onsite",
+        "on",
+        "site",
+        "office",
+        "in",
+        "person",
+        "home",
+        "based",
+        "work",
+        "from",
+        "wfh",
+        "fully",
+        "first",
+        "friendly",
+        "flexible",
+        "only",
+        "telecommute",
+        "virtual",
+        "100",
+        "hq",
+        "headquarters",
+        "the",
+    }
+)
 _BARE_CODE = re.compile(r"^\W*([A-Z]{2,3})\W*$")
 _AND_MARK = "\x00"  # stands for "and" inside a protected country name while splitting
 
@@ -361,8 +385,7 @@ def _and_names() -> list[tuple[re.Pattern[str], str]]:
             parts = re.split(r"\s+and\s+", name)
             if len(parts) < 2:
                 continue
-            words = [[r"(?:saint|st\.?)" if w.lower() == "saint" else re.escape(w) for w in p.split()]
-                     for p in parts]
+            words = [[r"(?:saint|st\.?)" if w.lower() == "saint" else re.escape(w) for w in p.split()] for p in parts]
             body = r"\s*(?:\band\b|&)\s*".join(r"\s+".join(w) for w in words)
             found.append((re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE), f" {_AND_MARK} ".join(parts)))
     return found

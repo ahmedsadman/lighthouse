@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import httpx
-
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -33,7 +32,10 @@ def _password(args) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lighthouse.cli")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name, help_ in (("create-admin", "create an approved admin user"), ("reset-password", "reset a user's password")):
+    for name, help_ in (
+        ("create-admin", "create an approved admin user"),
+        ("reset-password", "reset a user's password"),
+    ):
         p = sub.add_parser(name, help=help_)
         p.add_argument("email")
         p.add_argument("--password", help="non-interactive; omit to be prompted")

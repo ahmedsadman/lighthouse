@@ -331,8 +331,11 @@ async def test_job_detail(client, make_user, session):
     assert d["titles"] == ["Staff Engineer", "Principal Engineer"] and d["company"] == "Wayve"
     assert d["locations"] == [{"city": "London", "country": "GB"}] and d["location_raw"] == "London, UK (hybrid)"
     assert (d["work_mode"], d["remote_scope_type"], d["remote_scope_values"]) == ("hybrid", None, [])
-    assert d["evidence"] == {"relocation": "We help you move", "visa": "Visa sponsorship available",
-                             "listed_with_visa": False}
+    assert d["evidence"] == {
+        "relocation": "We help you move",
+        "visa": "Visa sponsorship available",
+        "listed_with_visa": False,
+    }
     assert d["visa_sponsorship"] == "yes" and d["relocation_support"] is True
     assert d["requirements"] == ["Python", "PyTorch", "Go", "Rust"] and (d["yoe_min"], d["yoe_max"]) == (5, None)
     assert (d["source"], d["source_label"], d["url"]) == ("arbeitnow", "Arbeitnow", "https://x.test/1")
@@ -354,8 +357,9 @@ async def test_job_detail_fallbacks(client, make_user, session):
 
 async def test_job_detail_says_when_the_source_lists_visa_sponsorship(client, make_user, session):
     u = await login(client, make_user)
-    j = await add_job(session, u, 1, kind="relocation", label=None, source="arbeitnow",
-                      source_tags=["arbeitnow_visa"], evidence=None)
+    j = await add_job(
+        session, u, 1, kind="relocation", label=None, source="arbeitnow", source_tags=["arbeitnow_visa"], evidence=None
+    )
     d = (await client.get(f"/api/jobs/{j.id}")).json()
     assert d["evidence"]["listed_with_visa"] is True
 

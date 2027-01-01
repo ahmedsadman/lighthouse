@@ -18,9 +18,22 @@ CHUNK = 500
 Key = tuple[str, str]
 
 # Classification facts (copied from an original onto its cross-source duplicates).
-CLS_FACTS = ("relocation_support", "visa_sponsorship", "work_auth_requirements", "work_mode", "employment_type",
-             "remote_scope_type", "remote_scope_values", "locations", "titles", "company", "requirements",
-             "yoe_min", "yoe_max", "evidence")
+CLS_FACTS = (
+    "relocation_support",
+    "visa_sponsorship",
+    "work_auth_requirements",
+    "work_mode",
+    "employment_type",
+    "remote_scope_type",
+    "remote_scope_values",
+    "locations",
+    "titles",
+    "company",
+    "requirements",
+    "yoe_min",
+    "yoe_max",
+    "evidence",
+)
 # Classification output, wiped when a job's content changes.
 _CLS_COLUMNS = (*CLS_FACTS, "classified_at", "cls_error", "cls_content_hash")
 
@@ -76,13 +89,12 @@ async def listing_hashes(db: AsyncSession, job_ids: list[int]) -> dict[int, str 
     return found
 
 
-async def touch_seen(db: AsyncSession, job_ids: list[int], now: datetime,
-                     listings: Mapping[int, str] | None = None) -> None:
+async def touch_seen(
+    db: AsyncSession, job_ids: list[int], now: datetime, listings: Mapping[int, str] | None = None
+) -> None:
     """Mark jobs as still listed (and open). `listings` stores new listing fingerprints by job id."""
     for i in range(0, len(job_ids), CHUNK):
-        await db.execute(
-            update(Job).where(Job.id.in_(job_ids[i : i + CHUNK])).values(last_seen_at=now, closed_at=None)
-        )
+        await db.execute(update(Job).where(Job.id.in_(job_ids[i : i + CHUNK])).values(last_seen_at=now, closed_at=None))
     if listings:
         await db.execute(update(Job), [{"id": job_id, "listing_hash": h} for job_id, h in listings.items()])
     await db.commit()
@@ -106,8 +118,9 @@ def _content_values(job: RawJob, chash: str) -> dict:
     }
 
 
-async def upsert_jobs(db: AsyncSession, jobs: list[RawJob], now: datetime,
-                      hashes: Mapping[Key, str] | None = None) -> dict[Key, int]:
+async def upsert_jobs(
+    db: AsyncSession, jobs: list[RawJob], now: datetime, hashes: Mapping[Key, str] | None = None
+) -> dict[Key, int]:
     """Insert new jobs; refresh changed ones (clearing classification); touch unchanged ones.
 
     Returns (source, source_job_id) -> job id for every given job. Duplicate keys keep the first occurrence.
@@ -128,14 +141,27 @@ async def upsert_jobs(db: AsyncSession, jobs: list[RawJob], now: datetime,
             if old_hash == chash:
                 unchanged.append(job_id)
                 continue
-            values = _content_values(job, chash) | dict.fromkeys(_CLS_COLUMNS) | {
-                "cls_attempts": 0, "gate_status": "pending", "gate_paths": [], "cls_status": "pending",
-                "last_seen_at": now, "closed_at": None,
-            }
+            values = (
+                _content_values(job, chash)
+                | dict.fromkeys(_CLS_COLUMNS)
+                | {
+                    "cls_attempts": 0,
+                    "gate_status": "pending",
+                    "gate_paths": [],
+                    "cls_status": "pending",
+                    "last_seen_at": now,
+                    "closed_at": None,
+                }
+            )
             await db.execute(update(Job).where(Job.id == job_id).values(**values))
         else:
-            row = Job(source=job.source, source_job_id=job.source_job_id, first_seen_at=now, last_seen_at=now,
-                      **_content_values(job, chash))
+            row = Job(
+                source=job.source,
+                source_job_id=job.source_job_id,
+                first_seen_at=now,
+                last_seen_at=now,
+                **_content_values(job, chash),
+            )
             new_rows.append((key, row))
     db.add_all(row for _, row in new_rows)
     await db.flush()

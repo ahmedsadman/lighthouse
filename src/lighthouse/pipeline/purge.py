@@ -23,9 +23,7 @@ async def purge_old(db: AsyncSession, now: datetime, retention: timedelta) -> in
     age = func.coalesce(Job.posted_at, Job.first_seen_at)
     total = 0
     while True:
-        rows = (
-            await db.execute(select(Job.id, Job.source, Job.source_job_id).where(age < cutoff).limit(BATCH))
-        ).all()
+        rows = (await db.execute(select(Job.id, Job.source, Job.source_job_id).where(age < cutoff).limit(BATCH))).all()
         if not rows:
             break
         keys = [(s, sid) for _, s, sid in rows]

@@ -120,8 +120,12 @@ async def refresh_dataset(db: AsyncSession, url: str, refresh_days: int, now: da
         error = f"{type(exc).__name__}: {exc}" if isinstance(exc, httpx.HTTPError) else str(exc)
         log.warning("ATS dataset download from %s failed: %s; keeping the current board list", url, error)
         return {"dataset": "error", "dataset_error": error[:500]}
-    log.info("ATS dataset: %d rows, %d new boards, %s", result.rows, result.added,
-             "changed" if result.changed else "unchanged")
+    log.info(
+        "ATS dataset: %d rows, %d new boards, %s",
+        result.rows,
+        result.added,
+        "changed" if result.changed else "unchanged",
+    )
     if not result.changed and not result.added:
         return {"dataset": "unchanged"}
     return {"dataset": f"imported {result.added} new"}
@@ -194,8 +198,9 @@ async def board_stats(db: AsyncSession, now: datetime, dataset_url: str) -> dict
     by_origin = dict.fromkeys(BOARD_ORIGINS, 0)
     active = 0
     for origin, total, n_active in await db.execute(
-        select(AtsBoard.origin, func.count(), func.sum(case((AtsBoard.active.is_(True), 1), else_=0)))
-        .group_by(AtsBoard.origin)
+        select(AtsBoard.origin, func.count(), func.sum(case((AtsBoard.active.is_(True), 1), else_=0))).group_by(
+            AtsBoard.origin
+        )
     ):
         by_origin[origin] = total
         active += n_active or 0

@@ -139,7 +139,7 @@ The worker loops every ~30 s:
 
 ```python
 while True:
-    if a_run_was_requested():                         # Admin "Run now" → runs row with status 'queued'
+    if a_run_was_requested():  # Admin "Run now" → runs row with status 'queued'
         start_run(trigger="manual")
     elif now() >= last_scheduled_run_start() + POLL_INTERVAL_HOURS:
         start_run(trigger="scheduled")
@@ -189,8 +189,8 @@ A job title matches a variant if it contains **all words of the variant**, whole
 
 ### 9.4 Index
 ```python
-owners_by_chip: dict[frozenset[str], set[tuple[user_id, title_id]]]   # identical variants across users merged
-index:          dict[str, list[tuple[frozenset[str], owners]]]        # anchor word → variants filed under it
+owners_by_chip: dict[frozenset[str], set[tuple[user_id, title_id]]]  # identical variants across users merged
+index: dict[str, list[tuple[frozenset[str], owners]]]  # anchor word → variants filed under it
 ```
 - Each distinct variant is filed under its **least common word** (anchor). Matching a job title looks up only its own words and checks those variants for a subset match. Work scales with number of jobs × words per title, not with users or variants. Correctness never depends on the anchor choice.
 - Word rarity comes from `title_word_counts`: during each run, all fetched titles' words are counted; only counts for words appearing in any variant are saved (hundreds to a few thousand rows). A built-in list of generic job-title words (engineer, developer, manager, analyst, specialist, assistant, …) is treated as very common, covering the first run and newly added titles. Ties break alphabetically.

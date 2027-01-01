@@ -20,8 +20,13 @@ def row(name, ascii_name, alternates, cc, population=20000, fcode="PPL"):
 
 
 ROWS = [
-    row("München", "Muenchen", ["Munich", "Monaco di Baviera", "MUC", "Мюнхен", "munich-lower", "Mü1"], "DE",
-        population=1_260_391),
+    row(
+        "München",
+        "Muenchen",
+        ["Munich", "Monaco di Baviera", "MUC", "Мюнхен", "munich-lower", "Mü1"],
+        "DE",
+        population=1_260_391,
+    ),
     row("London", "London", ["Londres", "LDN", "Lon"], "GB", population=8_961_989, fcode="PPLC"),
     row("London", "London", [], "CA", population=422_324),
     row("Reading", "Reading", [], "GB", population=244_070),

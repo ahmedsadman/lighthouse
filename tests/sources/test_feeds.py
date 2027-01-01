@@ -43,8 +43,16 @@ def load(name):
 
 async def run(source, *, titles=(), countries=(), key="", residences=(), rate=None):
     async with make_client(rate=rate) as client:
-        ctx = FetchContext(client, [], list(titles), frozenset(countries), timedelta(days=30), NOW, key,
-                           residence_countries=frozenset(residences))
+        ctx = FetchContext(
+            client,
+            [],
+            list(titles),
+            frozenset(countries),
+            timedelta(days=30),
+            NOW,
+            key,
+            residence_countries=frozenset(residences),
+        )
         return [b async for b in source.fetch(ctx)]
 
 
@@ -91,9 +99,7 @@ async def test_himalayas_paginates_until_short_page():
 
 async def test_himalayas_cap_is_breadth_first():
     with respx.mock() as mock:
-        route = mock.get(url__startswith=HIM).mock(
-            side_effect=lambda r: httpx.Response(200, json=_page(0, [1, 2]))
-        )
+        route = mock.get(url__startswith=HIM).mock(side_effect=lambda r: httpx.Response(200, json=_page(0, [1, 2])))
         await run(HimalayasSource(), titles=[f"t{i}" for i in range(20)], countries=["DE"])  # 40 queries
     pages = [r.request.url.params.get("page", "1") for r in route.calls]
     assert len(pages) == 60
@@ -101,8 +107,10 @@ async def test_himalayas_cap_is_breadth_first():
 
 
 def _queries(route):
-    return [(r.request.url.params["q"], r.request.url.params.get("country"), r.request.url.params.get("page", "1"))
-            for r in route.calls]
+    return [
+        (r.request.url.params["q"], r.request.url.params.get("country"), r.request.url.params.get("page", "1"))
+        for r in route.calls
+    ]
 
 
 async def test_himalayas_worldwide_page_one_for_every_title_first():
@@ -122,8 +130,9 @@ async def test_himalayas_countries_round_robin_residence_first():
     made = set(_queries(route))
     assert len(made) == 60
     # 20 worldwide + every title's residence-country query + every title's first target country (DE)
-    assert made == ({(t, None, "1") for t in titles} | {(t, "BD", "1") for t in titles}
-                    | {(t, "DE", "1") for t in titles})
+    assert made == (
+        {(t, None, "1") for t in titles} | {(t, "BD", "1") for t in titles} | {(t, "DE", "1") for t in titles}
+    )
 
 
 async def test_himalayas_further_pages_after_all_first_pages():
@@ -191,8 +200,9 @@ def unpaced(sleep: FakeSleep) -> RateControl:
 async def test_arbeitnow_429_uses_the_shared_retry(header, wait):
     pause, retry = FakeSleep(), FakeSleep()
     with respx.mock() as mock:
-        visa = mock.get(f"{ARB}?visa_sponsorship=true").mock(side_effect=[
-            _arb_429(header), httpx.Response(200, json={"data": [], "links": {}})])
+        visa = mock.get(f"{ARB}?visa_sponsorship=true").mock(
+            side_effect=[_arb_429(header), httpx.Response(200, json={"data": [], "links": {}})]
+        )
         mock.get(ARB).respond(200, json=load("arbeitnow.json"))
         (batch,) = await run(arbeitnow(pause), rate=unpaced(retry))
     assert visa.call_count == 2 and batch.error is None and batch.jobs
@@ -203,8 +213,9 @@ async def test_arbeitnow_429_uses_the_shared_retry(header, wait):
 async def test_arbeitnow_gives_up_after_three_429_retries_and_keeps_jobs():
     pause, retry = FakeSleep(), FakeSleep()
     with respx.mock() as mock:
-        mock.get(f"{ARB}?visa_sponsorship=true").respond(200, json={
-            **load("arbeitnow_visa.json"), "links": {"next": f"{ARB}?visa_sponsorship=true&page=2"}})
+        mock.get(f"{ARB}?visa_sponsorship=true").respond(
+            200, json={**load("arbeitnow_visa.json"), "links": {"next": f"{ARB}?visa_sponsorship=true&page=2"}}
+        )
         page2 = mock.get(f"{ARB}?visa_sponsorship=true&page=2").mock(return_value=_arb_429("1"))
         mock.get(ARB).mock(return_value=_arb_429("1"))
         (batch,) = await run(arbeitnow(pause), rate=unpaced(retry))
@@ -266,10 +277,19 @@ async def test_wwr_fetches_main_and_category_feeds_merged_by_guid():
         others = mock_wwr(mock, programming)
         (batch,) = await run(WWRSource())
     requested = {str(r.request.url) for r in others.calls}
-    assert requested == {f"{WWR_CATEGORIES}{slug}.rss" for slug in (
-        "remote-devops-sysadmin-jobs", "remote-full-stack-programming-jobs", "remote-back-end-programming-jobs",
-        "remote-front-end-programming-jobs", "remote-design-jobs", "remote-product-jobs",
-        "remote-customer-support-jobs", "remote-sales-and-marketing-jobs")}
+    assert requested == {
+        f"{WWR_CATEGORIES}{slug}.rss"
+        for slug in (
+            "remote-devops-sysadmin-jobs",
+            "remote-full-stack-programming-jobs",
+            "remote-back-end-programming-jobs",
+            "remote-front-end-programming-jobs",
+            "remote-design-jobs",
+            "remote-product-jobs",
+            "remote-customer-support-jobs",
+            "remote-sales-and-marketing-jobs",
+        )
+    }
     assert batch.error is None and batch.complete is False
     ids = [j.source_job_id for j in batch.jobs]
     assert len(ids) == len(set(ids)) == 4

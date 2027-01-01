@@ -84,25 +84,45 @@ frontend/
 
 ```python
 def test_defaults(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "k"); monkeypatch.setenv("SECRET_KEY", "s")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("SECRET_KEY", "s")
     s = Settings()
     assert (s.poll_interval_hours, s.session_idle_minutes, s.retention_days, s.lookback_days) == (48, 30, 90, 60)
 
+
 def test_missing_required_env_fails(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    with pytest.raises(ValidationError): Settings(_env_file=None)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
 
 async def test_all_tables_created(engine):
     names = set(await table_names(engine))
-    assert names >= {"users","sessions","user_citizenships","search_locations","search_titles","title_chips",
-                     "title_word_counts","ats_boards","jobs","purged_jobs","runs","user_jobs"}
+    assert names >= {
+        "users",
+        "sessions",
+        "user_citizenships",
+        "search_locations",
+        "search_titles",
+        "title_chips",
+        "title_word_counts",
+        "ats_boards",
+        "jobs",
+        "purged_jobs",
+        "runs",
+        "user_jobs",
+    }
+
 
 async def test_user_status_check_rejects_unknown(session):
     session.add(User(email="a@b.c", password_hash="x", status="weird"))
-    with pytest.raises(IntegrityError): await session.flush()
+    with pytest.raises(IntegrityError):
+        await session.flush()
+
 
 async def test_pragmas(engine):
     assert await pragma(engine, "foreign_keys") == 1 and await pragma(engine, "journal_mode") == "wal"
+
 
 def test_migration_matches_models(tmp_path):  # alembic upgrade head on empty DB, then compare_metadata == []
     ...
@@ -197,32 +217,67 @@ async def test_extend_after_expiry_false(...): ...
 - [ ] **Step 1: Write failing tests**
 
 ```python
-@pytest.mark.parametrize("raw,expected", [
-  ("Senior Back-End Engineer, Payments", {"backend","engineer","payments"}),
-  ("Sr. Full Stack Dev – Remote", {"full-stack","dev","remote"}),
-  ("Backend Engineer (m/w/d)", {"backend","engineer"}),
-  ("C++ Engineer II", {"c++","engineer"}),
-  ("Développeur Backend 🚀", {"developpeur","backend"}),
-  ("", set()),
-])
-def test_normalize(raw, expected): assert normalize(raw) == frozenset(expected)
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("Senior Back-End Engineer, Payments", {"backend", "engineer", "payments"}),
+        ("Sr. Full Stack Dev – Remote", {"full-stack", "dev", "remote"}),
+        ("Backend Engineer (m/w/d)", {"backend", "engineer"}),
+        ("C++ Engineer II", {"c++", "engineer"}),
+        ("Développeur Backend 🚀", {"developpeur", "backend"}),
+        ("", set()),
+    ],
+)
+def test_normalize(raw, expected):
+    assert normalize(raw) == frozenset(expected)
 
-CHIPS = [(1,1,"software engineer"),(1,2,"backend engineer"),(1,3,"full stack developer"),
-         (2,4,"software engineer"),(2,5,"data engineer"),(3,6,"registered nurse"),(3,6,"ICU nurse")]
-FREQ = {"engineer":41000,"software":12000,"developer":9000,"data":3000,"backend":2500,
-        "nurse":1800,"full-stack":1500,"registered":900,"icu":120}
+
+CHIPS = [
+    (1, 1, "software engineer"),
+    (1, 2, "backend engineer"),
+    (1, 3, "full stack developer"),
+    (2, 4, "software engineer"),
+    (2, 5, "data engineer"),
+    (3, 6, "registered nurse"),
+    (3, 6, "ICU nurse"),
+]
+FREQ = {
+    "engineer": 41000,
+    "software": 12000,
+    "developer": 9000,
+    "data": 3000,
+    "backend": 2500,
+    "nurse": 1800,
+    "full-stack": 1500,
+    "registered": 900,
+    "icu": 120,
+}
+
 
 def test_matches_from_spec_demo():
     idx = build_index(CHIPS, FREQ)
-    assert match_title("Senior Backend Software Engineer, Payments", idx) == {(2,4),(1,1),(1,2)}
-    assert match_title("ICU Registered Nurse - Night Shift", idx) == {(3,6)}
+    assert match_title("Senior Backend Software Engineer, Payments", idx) == {(2, 4), (1, 1), (1, 2)}
+    assert match_title("ICU Registered Nurse - Night Shift", idx) == {(3, 6)}
     assert match_title("Software Engineering Manager", idx) == set()
     assert match_title("Marketing Manager", idx) == set()
 
-def test_shared_chip_stored_once(): assert len(build_index(CHIPS, FREQ).entries["software"]) == 1
-def test_anchor_never_generic_without_freq(): assert "engineer" not in build_index([(1,1,"data engineer")], {}).entries
-def test_filler_reduction(): assert match_title("Backend Engineer", build_index([(1,1,"backend development engineer")], {})) == {(1,1)}
-def test_filler_not_reduced_below_two(): assert match_title("Engineer", build_index([(1,1,"development engineer")], {})) == set()
+
+def test_shared_chip_stored_once():
+    assert len(build_index(CHIPS, FREQ).entries["software"]) == 1
+
+
+def test_anchor_never_generic_without_freq():
+    assert "engineer" not in build_index([(1, 1, "data engineer")], {}).entries
+
+
+def test_filler_reduction():
+    assert match_title("Backend Engineer", build_index([(1, 1, "backend development engineer")], {})) == {(1, 1)}
+
+
+def test_filler_not_reduced_below_two():
+    assert match_title("Engineer", build_index([(1, 1, "development engineer")], {})) == set()
+
+
 def test_anchor_choice_never_changes_results(): ...  # same CHIPS with FREQ={} and with FREQ inverted → identical matches for 10 titles
 ```
 
@@ -252,22 +307,71 @@ def test_anchor_choice_never_changes_results(): ...  # same CHIPS with FREQ={} a
 - [ ] **Step 1: Write failing tests** (users: BD citizen living in BD, tz Asia/Dhaka, targets DE·Berlin, NL·any)
 
 ```python
-def test_regions(): assert {"eu","europe","schengen","emea"} <= regions_of("DE") and "asia" in regions_of("BD")
-def test_relocation_berlin_sponsor(): assert evaluate(job(locations=[{"city":"Berlin","country":"DE"}], visa_sponsorship="yes"), U, AT) == Eligibility("relocation", None)
-def test_relocation_wrong_city_hidden(): assert evaluate(job(locations=[{"city":"Hamburg","country":"DE"}], visa_sponsorship="yes"), U, AT) is None
+def test_regions():
+    assert {"eu", "europe", "schengen", "emea"} <= regions_of("DE") and "asia" in regions_of("BD")
+
+
+def test_relocation_berlin_sponsor():
+    assert evaluate(job(locations=[{"city": "Berlin", "country": "DE"}], visa_sponsorship="yes"), U, AT) == Eligibility(
+        "relocation", None
+    )
+
+
+def test_relocation_wrong_city_hidden():
+    assert evaluate(job(locations=[{"city": "Hamburg", "country": "DE"}], visa_sponsorship="yes"), U, AT) is None
+
+
 def test_relocation_country_level_job_matches_city_target(): ...  # city None → shown
-def test_eu_authorization_excludes_bd_citizen(): assert evaluate(job(..., relocation_support=True, work_auth_requirements=[{"scope":"bloc","value":"eu","kind":"existing_work_authorization"}]), U, AT) is None
+def test_eu_authorization_excludes_bd_citizen():
+    assert (
+        evaluate(
+            job(
+                ...,
+                relocation_support=True,
+                work_auth_requirements=[{"scope": "bloc", "value": "eu", "kind": "existing_work_authorization"}],
+            ),
+            U,
+            AT,
+        )
+        is None
+    )
+
+
 def test_eu_authorization_allows_german_citizen(): ...
-def test_arbeitnow_tag_counts_as_sponsorship(): assert evaluate(job(locations=[DE], visa_sponsorship="not_mentioned", source_tags=("arbeitnow_visa",)), U_de_target, AT).match_kind == "relocation"
+def test_arbeitnow_tag_counts_as_sponsorship():
+    assert (
+        evaluate(
+            job(locations=[DE], visa_sponsorship="not_mentioned", source_tags=("arbeitnow_visa",)), U_de_target, AT
+        ).match_kind
+        == "relocation"
+    )
+
+
 def test_remote_in_target_country_with_sponsorship_is_relocation(): ...
-@pytest.mark.parametrize("scope,values,label", [("worldwide",[], "worldwide"), ("regions",["apac"],"your_region"),
-    ("countries",["US"],None), ("timezones",[[3,8]],"your_region"), ("timezones",[[-8,-4]],None), ("unspecified",[], "unspecified")])
+@pytest.mark.parametrize(
+    "scope,values,label",
+    [
+        ("worldwide", [], "worldwide"),
+        ("regions", ["apac"], "your_region"),
+        ("countries", ["US"], None),
+        ("timezones", [[3, 8]], "your_region"),
+        ("timezones", [[-8, -4]], None),
+        ("unspecified", [], "unspecified"),
+    ],
+)
 def test_remote_labels(scope, values, label): ...
 def test_incomplete_profile_never_raises():  # Review Focus 3
     bare = UserProfile(9, None, None, frozenset(), ())
-    assert evaluate(remote_job("regions",["europe"]), bare, AT) == Eligibility("remote","your_region")
-    assert evaluate(remote_job("unspecified",[]), bare, AT).remote_label == "unspecified"
-def test_prefilter(): assert location_prefilter("Berlin, Germany", False, U) and location_prefilter(None, False, U) and not location_prefilter("Paris, France", False, U)
+    assert evaluate(remote_job("regions", ["europe"]), bare, AT) == Eligibility("remote", "your_region")
+    assert evaluate(remote_job("unspecified", []), bare, AT).remote_label == "unspecified"
+
+
+def test_prefilter():
+    assert (
+        location_prefilter("Berlin, Germany", False, U)
+        and location_prefilter(None, False, U)
+        and not location_prefilter("Paris, France", False, U)
+    )
 ```
 
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement (`countries.json` generated once by a throwaway script from `pycountry` + hand-written region mapping; commit the JSON only). **Step 4:** Run → PASS.

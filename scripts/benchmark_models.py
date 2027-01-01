@@ -48,6 +48,7 @@ EST_TOKENS_OUT = 250
 
 # ---- scoring ----
 
+
 def _scope_type(value: str | None) -> str:
     """No remote scope and 'unspecified' mean the same thing: the posting does not say."""
     return "unspecified" if value in (None, "none", "unspecified") else value
@@ -70,6 +71,7 @@ def score_posting(expected: dict, c: Classification) -> dict[str, bool]:
 
 
 # ---- running ----
+
 
 @dataclass
 class ModelResult:
@@ -153,8 +155,14 @@ async def run_model(model: str, postings: list[dict], client, concurrency: int =
     return res
 
 
-async def run_all(models: list[str], postings: list[dict], api_key: str, concurrency: int,
-                  reasoning: str = "off", provider_sort: str = "price") -> list[ModelResult]:
+async def run_all(
+    models: list[str],
+    postings: list[dict],
+    api_key: str,
+    concurrency: int,
+    reasoning: str = "off",
+    provider_sort: str = "price",
+) -> list[ModelResult]:
     results = []
     async with make_client() as http:
         for model in models:
@@ -165,6 +173,7 @@ async def run_all(models: list[str], postings: list[dict], api_key: str, concurr
 
 
 # ---- output ----
+
 
 def format_table(results: list[ModelResult]) -> str:
     cols = ("model", "n", "errors", "reloc", "visa", "mode", "scope", "auth", "tok_in", "tok_out", "cost")
@@ -201,6 +210,7 @@ def write_results(results: list[ModelResult], directory: Path | None = None) -> 
 
 # ---- estimate ----
 
+
 @dataclass
 class Estimate:
     per_model: dict[str, float]
@@ -236,6 +246,7 @@ def parse_prices(items: list[str]) -> dict[str, tuple[float, float]]:
 
 # ---- CLI ----
 
+
 def load_postings(path: Path = POSTINGS_PATH) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
@@ -260,12 +271,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--prices", nargs="*", default=[], metavar="MODEL=IN,OUT", help="USD per million tokens")
     ap.add_argument("--yes", action="store_true", help="skip the cost confirmation")
-    ap.add_argument("--reasoning", type=_arg_type(parse_reasoning), default=defaults["openrouter_reasoning"].default,
-                    help="off, default, minimal, low, medium or high (default: %(default)s, as OPENROUTER_REASONING)")
-    ap.add_argument("--provider-sort", type=_arg_type(parse_provider_sort),
-                    default=defaults["openrouter_provider_sort"].default,
-                    help='price, throughput, latency or "" for OpenRouter\'s default '
-                         "(default: %(default)s, as OPENROUTER_PROVIDER_SORT)")
+    ap.add_argument(
+        "--reasoning",
+        type=_arg_type(parse_reasoning),
+        default=defaults["openrouter_reasoning"].default,
+        help="off, default, minimal, low, medium or high (default: %(default)s, as OPENROUTER_REASONING)",
+    )
+    ap.add_argument(
+        "--provider-sort",
+        type=_arg_type(parse_provider_sort),
+        default=defaults["openrouter_provider_sort"].default,
+        help='price, throughput, latency or "" for OpenRouter\'s default '
+        "(default: %(default)s, as OPENROUTER_PROVIDER_SORT)",
+    )
     args = ap.parse_args(argv)
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -280,7 +298,9 @@ def main(argv: list[str] | None = None) -> int:
 
     postings = load_postings()[: args.limit]
     est = estimate_cost(args.models, len(postings), prices)
-    print(f"{len(postings)} postings x {len(args.models)} models (assuming ~{EST_TOKENS_IN} in / {EST_TOKENS_OUT} out tokens each)")
+    print(
+        f"{len(postings)} postings x {len(args.models)} models (assuming ~{EST_TOKENS_IN} in / {EST_TOKENS_OUT} out tokens each)"
+    )
     print(f"reasoning: {args.reasoning}, provider sort: {args.provider_sort or 'OpenRouter default'}")
     for m, c in est.per_model.items():
         print(f"  {m}: ~${c:.4f}")
@@ -291,8 +311,7 @@ def main(argv: list[str] | None = None) -> int:
         print("aborted.")
         return 1
 
-    results = asyncio.run(run_all(args.models, postings, api_key, args.concurrency, args.reasoning,
-                                  args.provider_sort))
+    results = asyncio.run(run_all(args.models, postings, api_key, args.concurrency, args.reasoning, args.provider_sort))
     print()
     print(format_table(results))
     print(f"\nresults written to {write_results(results)}")

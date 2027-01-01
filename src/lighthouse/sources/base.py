@@ -196,11 +196,21 @@ class _BoardJobs:
         self, status: int, detected_host: str | None, error: str | None = None, body_bytes: int = 0
     ) -> FetchBatch:
         if self.skipped:
-            log.info("%s board %s: %d unparseable item(s); not closing missing jobs this run",
-                     self.source, self.board.slug, self.skipped)
+            log.info(
+                "%s board %s: %d unparseable item(s); not closing missing jobs this run",
+                self.source,
+                self.board.slug,
+                self.skipped,
+            )
         return FetchBatch(
-            self.source, list(self.jobs.values()), board_id=self.board.id, complete=not (self.skipped or error),
-            error=error, status=status, detected_host=detected_host, body_bytes=body_bytes,
+            self.source,
+            list(self.jobs.values()),
+            board_id=self.board.id,
+            complete=not (self.skipped or error),
+            error=error,
+            status=status,
+            detected_host=detected_host,
+            body_bytes=body_bytes,
         )
 
 
@@ -288,7 +298,9 @@ async def stream_board(
                 found = True
         del events[:]
 
-    head: bytes | None = b""  # the first bytes, held until a UTF-8 byte order mark can be ruled out (json.loads skips one)
+    head: bytes | None = (
+        b""  # the first bytes, held until a UTF-8 byte order mark can be ruled out (json.loads skips one)
+    )
     try:
         async for chunk in resp.aiter_bytes(STREAM_CHUNK):
             body_bytes += len(chunk)
@@ -312,8 +324,9 @@ async def stream_board(
         del events[:]
         builder = None
     if error is None and not found:
-        return FetchBatch(source, board_id=board.id, status=200, error="unexpected response shape",
-                          body_bytes=body_bytes)
+        return FetchBatch(
+            source, board_id=board.id, status=200, error="unexpected response shape", body_bytes=body_bytes
+        )
     return jobs.batch(200, detected_host, error, body_bytes)
 
 

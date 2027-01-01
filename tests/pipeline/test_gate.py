@@ -75,7 +75,14 @@ def test_hyphen_variants():
 
 
 def test_new_phrases():
-    for d in ("sponsors visas", "visa support", "visa assistance", "Blaue Karte", "Critical Skills permit", "sponsoring"):
+    for d in (
+        "sponsors visas",
+        "visa support",
+        "visa assistance",
+        "Blaue Karte",
+        "Critical Skills permit",
+        "sponsoring",
+    ):
         assert g(desc=d) == ["relocation"], d
 
 

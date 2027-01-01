@@ -161,10 +161,13 @@ async def test_password_hashing_runs_in_threadpool(client, make_user, monkeypatc
     assert called == ["hash_password", "verify_password"]
 
 
-@pytest.mark.parametrize("path, body", [
-    ("/api/auth/login", {"email": "nobody@example.com", "password": "password123"}),
-    ("/api/auth/register", {"email": "nope", "password": "password123"}),
-])
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/auth/login", {"email": "nobody@example.com", "password": "password123"}),
+        ("/api/auth/register", {"email": "nope", "password": "password123"}),
+    ],
+)
 async def test_auth_endpoints_rate_limited_per_ip(app, path, body, fixed_now):
     from httpx import ASGITransport, AsyncClient
 

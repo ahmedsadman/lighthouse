@@ -150,8 +150,15 @@ class RateControl:
                 return resp
             wait = self.retry_wait(resp, attempt)
             attempt += 1
-            log.debug("%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)", host, resp.status_code,
-                      attempt, self.retries, wait, self.interval(host))
+            log.debug(
+                "%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)",
+                host,
+                resp.status_code,
+                attempt,
+                self.retries,
+                wait,
+                self.interval(host),
+            )
             await self.sleep(wait)
 
     @asynccontextmanager
@@ -171,8 +178,15 @@ class RateControl:
                 await resp.aread()  # small error body; drained so the connection can be reused
                 wait = self.retry_wait(resp, attempt)
             attempt += 1
-            log.debug("%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)", host, resp.status_code,
-                      attempt, self.retries, wait, self.interval(host))
+            log.debug(
+                "%s: HTTP %d, retry %d/%d in %.1fs (interval now %.2fs)",
+                host,
+                resp.status_code,
+                attempt,
+                self.retries,
+                wait,
+                self.interval(host),
+            )
             await self.sleep(wait)
 
 
@@ -180,9 +194,7 @@ _rates: "weakref.WeakKeyDictionary[httpx.AsyncClient, RateControl]" = weakref.We
 
 
 def make_client(rate: RateControl | None = None) -> httpx.AsyncClient:
-    client = httpx.AsyncClient(
-        timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=True
-    )
+    client = httpx.AsyncClient(timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
     if rate is not None:
         _rates[client] = rate
     return client

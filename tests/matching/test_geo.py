@@ -206,17 +206,20 @@ def test_fold_ascii_fast_path_matches_unicode_path():
     assert geo.fold("München ZÜRICH") == "munchen zurich"
 
 
-@pytest.mark.parametrize("text, countries", [
-    ("San Francisco, CA; London, United Kingdom", {"US", "GB"}),
-    ("Toronto, Canada; Austin, TX", {"CA", "US"}),
-    ("Remote, US/CA", {"US", "CA"}),
-    ("Remote - Australia & NZ", {"AU", "NZ"}),
-    ("London | Berlin", {"GB", "DE"}),
-    ("Berlin or Paris, France", {"DE", "FR"}),
-    ("London, UK and Remote", {"GB"}),  # a segment of workplace words only is skipped
-    ("Hybrid / Berlin", {"DE"}),
-    ("Berlin\nMunich", {"DE"}),
-])
+@pytest.mark.parametrize(
+    "text, countries",
+    [
+        ("San Francisco, CA; London, United Kingdom", {"US", "GB"}),
+        ("Toronto, Canada; Austin, TX", {"CA", "US"}),
+        ("Remote, US/CA", {"US", "CA"}),
+        ("Remote - Australia & NZ", {"AU", "NZ"}),
+        ("London | Berlin", {"GB", "DE"}),
+        ("Berlin or Paris, France", {"DE", "FR"}),
+        ("London, UK and Remote", {"GB"}),  # a segment of workplace words only is skipped
+        ("Hybrid / Berlin", {"DE"}),
+        ("Berlin\nMunich", {"DE"}),
+    ],
+)
 def test_location_segments_are_unioned(text, countries):
     assert geo.location_countries(text) == countries
 
@@ -226,17 +229,20 @@ def test_an_unknown_segment_makes_the_location_unknown(text):
     assert geo.location_countries(text) == set()
 
 
-@pytest.mark.parametrize("text, countries", [
-    ("Bosnia and Herzegovina", {"BA"}),
-    ("Sarajevo, Bosnia & Herzegovina", {"BA"}),
-    ("Trinidad and Tobago", {"TT"}),
-    ("Port of Spain, Trinidad & Tobago", {"TT"}),
-    ("Antigua and Barbuda", {"AG"}),
-    ("St. Kitts and Nevis", {"KN"}),
-    ("Saint Kitts & Nevis", {"KN"}),
-    ("Heard Island and McDonald Islands", {"HM"}),
-    ("Trinidad and Tobago; Berlin", {"TT", "DE"}),
-])
+@pytest.mark.parametrize(
+    "text, countries",
+    [
+        ("Bosnia and Herzegovina", {"BA"}),
+        ("Sarajevo, Bosnia & Herzegovina", {"BA"}),
+        ("Trinidad and Tobago", {"TT"}),
+        ("Port of Spain, Trinidad & Tobago", {"TT"}),
+        ("Antigua and Barbuda", {"AG"}),
+        ("St. Kitts and Nevis", {"KN"}),
+        ("Saint Kitts & Nevis", {"KN"}),
+        ("Heard Island and McDonald Islands", {"HM"}),
+        ("Trinidad and Tobago; Berlin", {"TT", "DE"}),
+    ],
+)
 def test_country_names_with_and_are_not_split(text, countries):
     assert geo.location_countries(text) == countries
 
@@ -254,10 +260,23 @@ def test_new_england_and_nz():
     assert geo.location_countries("Auckland, NZ") == {"NZ"}
 
 
-@pytest.mark.parametrize("text", [
-    "Kent", "Essex", "Surrey", "Cornwall", "East Bay", "Thames Valley", "Scottish Highlands", "Baden-Württemberg",
-    "Limburg", "Colonia, Alemania", "Cambridge", "Zurich",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Kent",
+        "Essex",
+        "Surrey",
+        "Cornwall",
+        "East Bay",
+        "Thames Valley",
+        "Scottish Highlands",
+        "Baden-Württemberg",
+        "Limburg",
+        "Colonia, Alemania",
+        "Cambridge",
+        "Zurich",
+    ],
+)
 def test_minor_city_alone_is_unknown(text):
     assert geo.location_countries(text) == set()
 

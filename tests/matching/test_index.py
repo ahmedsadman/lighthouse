@@ -2,10 +2,26 @@ import pytest
 
 from lighthouse.matching.index import build_index, count_words, match_title, reduced_forms
 
-CHIPS = [(1, 1, "software engineer"), (1, 2, "backend engineer"), (1, 3, "full stack developer"),
-         (2, 4, "software engineer"), (2, 5, "data engineer"), (3, 6, "registered nurse"), (3, 6, "ICU nurse")]
-FREQ = {"engineer": 41000, "software": 12000, "developer": 9000, "data": 3000, "backend": 2500,
-        "nurse": 1800, "full-stack": 1500, "registered": 900, "icu": 120}
+CHIPS = [
+    (1, 1, "software engineer"),
+    (1, 2, "backend engineer"),
+    (1, 3, "full stack developer"),
+    (2, 4, "software engineer"),
+    (2, 5, "data engineer"),
+    (3, 6, "registered nurse"),
+    (3, 6, "ICU nurse"),
+]
+FREQ = {
+    "engineer": 41000,
+    "software": 12000,
+    "developer": 9000,
+    "data": 3000,
+    "backend": 2500,
+    "nurse": 1800,
+    "full-stack": 1500,
+    "registered": 900,
+    "icu": 120,
+}
 
 
 def test_matches_from_spec_demo():
@@ -49,9 +65,18 @@ def test_count_words():
     assert c["backend"] == 2 and c["engineer"] == 1 and "senior" not in c
 
 
-TITLES = ["Senior Backend Software Engineer, Payments", "ICU Registered Nurse - Night Shift",
-          "Software Engineering Manager", "Marketing Manager", "Data Engineer", "Full Stack Developer",
-          "Backend Development Engineer", "Registered Nurse", "Nurse", "Software Engineer II"]
+TITLES = [
+    "Senior Backend Software Engineer, Payments",
+    "ICU Registered Nurse - Night Shift",
+    "Software Engineering Manager",
+    "Marketing Manager",
+    "Data Engineer",
+    "Full Stack Developer",
+    "Backend Development Engineer",
+    "Registered Nurse",
+    "Nurse",
+    "Software Engineer II",
+]
 
 
 def _anchors(idx):

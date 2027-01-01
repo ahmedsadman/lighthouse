@@ -23,7 +23,15 @@ EXPECTED_KEYS = {
     "remote_scope_type",
 }
 POSTING_KEYS = {
-    "id", "source", "url", "title", "company", "location", "source_remote_flag", "description", "expected",
+    "id",
+    "source",
+    "url",
+    "title",
+    "company",
+    "location",
+    "source_remote_flag",
+    "description",
+    "expected",
 }
 
 
@@ -53,6 +61,7 @@ def exp(**over):
 
 
 # ---- fixture integrity ----
+
 
 def _postings():
     return [json.loads(line) for line in FIXTURE.read_text().splitlines() if line.strip()]
@@ -91,6 +100,7 @@ def test_fixture_covers_required_mix():
 
 # ---- scoring ----
 
+
 def test_score_exact_fields_all_correct():
     c = cls(reloc=True, visa="yes", mode="hybrid")
     s = bm.score_posting(exp(relocation_support=True, visa_sponsorship="yes", work_mode="hybrid"), c)
@@ -115,7 +125,9 @@ def test_work_authorization_is_set_match_order_insensitive():
             {"scope": "country", "value": "NL", "kind": "existing_work_authorization"},
         ]
     )
-    both = cls(auth=[("country", "NL", "existing_work_authorization"), ("country", "FR", "existing_work_authorization")])
+    both = cls(
+        auth=[("country", "NL", "existing_work_authorization"), ("country", "FR", "existing_work_authorization")]
+    )
     one = cls(auth=[("country", "FR", "existing_work_authorization")])
     extra = cls(
         auth=[
@@ -148,6 +160,7 @@ def test_remote_scope_type_treats_none_and_unspecified_alike():
 
 # ---- run over fixture postings with a fake client ----
 
+
 class FakeClient:
     """Answers from the fixture's own labels, except where told to fail or err."""
 
@@ -170,7 +183,9 @@ class FakeClient:
             auth=[(r["scope"], r["value"], r["kind"]) for r in e["work_authorization_requirements"]],
             mode=e["work_mode"],
             scope=None if scope == "none" else scope,
-            values=["US"] if scope == "countries" else (["eu"] if scope == "regions" else ([[-8, 2]] if scope == "timezones" else [])),
+            values=["US"]
+            if scope == "countries"
+            else (["eu"] if scope == "regions" else ([[-8, 2]] if scope == "timezones" else [])),
         )
         return c, LLMUsage(2000, 200, 0.001)
 
@@ -234,6 +249,7 @@ async def test_run_model_writes_results_json(tmp_path):
 
 # ---- estimate and CLI guard ----
 
+
 def test_builtin_prices_cover_spec_candidates_and_production_default():
     from lighthouse.config import Settings
 
@@ -283,6 +299,7 @@ def test_main_aborts_when_not_confirmed(monkeypatch, capsys):
 
 # ---- fixture values validate against the real schema ----
 
+
 def test_fixture_expected_values_validate_against_llm_schema():
     from lighthouse.pipeline.llm import AuthReq
 
@@ -293,6 +310,7 @@ def test_fixture_expected_values_validate_against_llm_schema():
 
 
 # ---- lower-bound cost and main() paths ----
+
 
 async def test_errors_mark_cost_as_lower_bound():
     postings = _postings()[:3]
@@ -406,8 +424,10 @@ def test_main_routing_defaults_match_settings(monkeypatch, tmp_path):
 
     made = _install_fake_llm(monkeypatch, tmp_path)
     assert bm.main(["--models", "a/one", "--limit", "1", "--yes"]) == 0
-    defaults = (Settings.model_fields["openrouter_reasoning"].default,
-                Settings.model_fields["openrouter_provider_sort"].default)
+    defaults = (
+        Settings.model_fields["openrouter_reasoning"].default,
+        Settings.model_fields["openrouter_provider_sort"].default,
+    )
     assert made.routing == [defaults] == [("off", "price")]
 
 

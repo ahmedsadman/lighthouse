@@ -23,9 +23,7 @@ CLASSIFICATION = {
     "relocation_evidence": "we offer relocation",
     "visa_sponsorship": "yes",
     "visa_evidence": "visa sponsorship available",
-    "work_authorization_requirements": [
-        {"scope": "bloc", "value": "eu", "kind": "existing_work_authorization"}
-    ],
+    "work_authorization_requirements": [{"scope": "bloc", "value": "eu", "kind": "existing_work_authorization"}],
     "titles": ["Backend Engineer", "SRE"],
     "company": "Acme",
     "locations": [{"city": "Berlin", "country": "DE"}],
@@ -45,11 +43,7 @@ CLASSIFICATION = {
 
 def _resp(content, usage=None, status=200):
     body = {"choices": [{"message": {"content": content}}]}
-    body["usage"] = (
-        usage
-        if usage is not None
-        else {"prompt_tokens": 2400, "completion_tokens": 250, "cost": 0.00031}
-    )
+    body["usage"] = usage if usage is not None else {"prompt_tokens": 2400, "completion_tokens": 250, "cost": 0.00031}
     return httpx.Response(status, json=body)
 
 
@@ -291,9 +285,7 @@ def test_prompt_asks_for_english_city_names():
 @respx.mock
 async def test_expand_title_returns_variants(client):
     variants = [" Software Engineer ", "developer", "DEVELOPER", "", "programmer"]
-    route = respx.post(URL).mock(
-        return_value=_resp(json.dumps({"variants": variants}))
-    )
+    route = respx.post(URL).mock(return_value=_resp(json.dumps({"variants": variants})))
     out, usage = await client.expand_title("Senior Backend Engineer")
     assert out == ["software engineer", "developer", "programmer"]
     assert usage.tokens_in == 2400
@@ -377,16 +369,12 @@ async def test_empty_typed_scope_is_unspecified_and_tz_normalized(client):
 
 def test_bool_timezone_rejected():
     with pytest.raises(ValueError):
-        Classification.model_validate(
-            dict(CLASSIFICATION, remote_scope={"type": "timezones", "values": [[True, 2]]})
-        )
+        Classification.model_validate(dict(CLASSIFICATION, remote_scope={"type": "timezones", "values": [[True, 2]]}))
 
 
 @respx.mock
 async def test_expand_title_filters_seniority_and_empty_raises(client):
-    respx.post(URL).mock(
-        return_value=_resp(json.dumps({"variants": ["Senior Developer", "web developer"]}))
-    )
+    respx.post(URL).mock(return_value=_resp(json.dumps({"variants": ["Senior Developer", "web developer"]})))
     out, _ = await client.expand_title("engineer")
     assert out == ["web developer"]
     respx.post(URL).mock(return_value=_resp(json.dumps({"variants": ["Lead Dev", ""]})))
@@ -472,8 +460,13 @@ async def test_usage_reports_reasoning_cached_tokens_and_provider(client):
         ({}, None),
         ({"completion_tokens_details": None, "prompt_tokens_details": None}, 42),
         ({"completion_tokens_details": "oops", "prompt_tokens_details": ["x"]}, ""),
-        ({"completion_tokens_details": {"reasoning_tokens": "many"}, "prompt_tokens_details": {"cached_tokens": None}},
-         {"name": "Baidu"}),
+        (
+            {
+                "completion_tokens_details": {"reasoning_tokens": "many"},
+                "prompt_tokens_details": {"cached_tokens": None},
+            },
+            {"name": "Baidu"},
+        ),
     ],
 )
 @respx.mock
@@ -558,10 +551,23 @@ def test_evidence_is_trimmed_and_cut_to_300_characters():
 
 
 def test_requirement_tags_are_filtered_deduplicated_and_capped():
-    c = _validate(requirements=[
-        "  Python ", "", "   ", "python", "Must have excellent communication skills always", "x" * 41,
-        "Go", "OOP", "Kubernetes", "RN license", "PostgreSQL", "Terraform", "AWS",
-    ])
+    c = _validate(
+        requirements=[
+            "  Python ",
+            "",
+            "   ",
+            "python",
+            "Must have excellent communication skills always",
+            "x" * 41,
+            "Go",
+            "OOP",
+            "Kubernetes",
+            "RN license",
+            "PostgreSQL",
+            "Terraform",
+            "AWS",
+        ]
+    )
     assert c.requirements == ["Python", "Go", "OOP", "Kubernetes", "RN license", "PostgreSQL"]
 
 

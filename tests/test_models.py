@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-from datetime import timezone
 from pathlib import Path
 
 import pytest
@@ -29,8 +28,21 @@ async def pragma(engine, name):
 
 async def test_all_tables_created(engine):
     names = set(await table_names(engine))
-    assert names >= {"users", "sessions", "user_citizenships", "search_locations", "search_titles", "title_chips",
-                     "title_word_counts", "ats_boards", "jobs", "purged_jobs", "runs", "user_jobs", "app_state"}
+    assert names >= {
+        "users",
+        "sessions",
+        "user_citizenships",
+        "search_locations",
+        "search_titles",
+        "title_chips",
+        "title_word_counts",
+        "ats_boards",
+        "jobs",
+        "purged_jobs",
+        "runs",
+        "user_jobs",
+        "app_state",
+    }
 
 
 async def test_user_status_check_rejects_unknown(session):
@@ -60,8 +72,19 @@ async def test_job_defaults_and_unique(session):
 
 async def test_nullable_json_none_is_sql_null(session):
     from lighthouse.models import Run
-    session.add(Job(source="s", source_job_id="1", url="u", title_raw="t", description_z=b"z", content_hash="h",
-                    evidence=None, locations=None))
+
+    session.add(
+        Job(
+            source="s",
+            source_job_id="1",
+            url="u",
+            title_raw="t",
+            description_z=b"z",
+            content_hash="h",
+            evidence=None,
+            locations=None,
+        )
+    )
     session.add(Run(trigger="manual", details=None))
     await session.flush()
     for tbl, col in (("jobs", "evidence"), ("jobs", "locations"), ("runs", "details")):
@@ -94,13 +117,16 @@ def test_fixed_now_advances(fixed_now):
 def test_migration_matches_models(tmp_path):
     db = tmp_path / "mig.db"
     env = {"DATABASE_URL": f"sqlite+aiosqlite:///{db}", "PATH": os.environ["PATH"]}
-    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=env,
-                       capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=env, capture_output=True, text=True
+    )
     assert r.returncode == 0, r.stderr
     eng = sa.create_engine(f"sqlite:///{db}")
     with eng.connect() as conn:
-        diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True,
-                                "compare_server_default": False}), Base.metadata)
+        diff = compare_metadata(
+            MigrationContext.configure(conn, opts={"compare_type": True, "compare_server_default": False}),
+            Base.metadata,
+        )
     assert diff == []
     # expression/partial indexes cannot be reflected by alembic on SQLite, so check them directly
     with eng.connect() as conn:
@@ -117,9 +143,11 @@ def test_lookup_indexes_declared():
     assert {"ix_user_jobs_job"} <= {i.name for i in UserJob.__table__.indexes}
     assert {"ix_jobs_duplicate_of"} <= {i.name for i in Job.__table__.indexes}
     assert [c.name for c in next(i for i in UserJob.__table__.indexes if i.name == "ix_user_jobs_job").columns] == [
-        "job_id"]
+        "job_id"
+    ]
     assert [c.name for c in next(i for i in Job.__table__.indexes if i.name == "ix_jobs_duplicate_of").columns] == [
-        "duplicate_of"]
+        "duplicate_of"
+    ]
 
 
 def _alembic(db, *args):
@@ -134,13 +162,19 @@ def test_migration_0002_keeps_boards_and_accepts_discovered(tmp_path):
     _alembic(db, "upgrade", "0001")
     eng = sa.create_engine(f"sqlite:///{db}")
     with eng.begin() as conn:
-        conn.execute(sa.text(
-            "INSERT INTO ats_boards (id, ats, slug, host, origin, active, last_fetched_at, consecutive_failures) "
-            "VALUES (7, 'lever', 'palantir', 'eu', 'manual', 0, '2026-12-20 10:00:00', 2), "
-            "(9, 'greenhouse', 'stripe', 'global', 'dataset', 1, NULL, 0)"))
-        conn.execute(sa.text(
-            "INSERT INTO jobs (source, source_job_id, url, title_raw, description_z, content_hash, ats_board_id) "
-            "VALUES ('lever', 'j1', 'u', 't', x'00', 'h', 7)"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO ats_boards (id, ats, slug, host, origin, active, last_fetched_at, consecutive_failures) "
+                "VALUES (7, 'lever', 'palantir', 'eu', 'manual', 0, '2026-12-20 10:00:00', 2), "
+                "(9, 'greenhouse', 'stripe', 'global', 'dataset', 1, NULL, 0)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO jobs (source, source_job_id, url, title_raw, description_z, content_hash, ats_board_id) "
+                "VALUES ('lever', 'j1', 'u', 't', x'00', 'h', 7)"
+            )
+        )
     eng.dispose()
     _alembic(db, "upgrade", "head")
     eng = sa.create_engine(f"sqlite:///{db}")

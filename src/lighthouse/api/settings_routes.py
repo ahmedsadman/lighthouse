@@ -36,9 +36,7 @@ async def list_countries() -> list[dict[str, str]]:
 
 async def _me(db: AsyncSession, request: Request, user: User) -> MeOut:
     countries = (
-        (await db.execute(select(UserCitizenship.country).where(UserCitizenship.user_id == user.id)))
-        .scalars()
-        .all()
+        (await db.execute(select(UserCitizenship.country).where(UserCitizenship.user_id == user.id))).scalars().all()
     )
     interval = timedelta(hours=request.app.state.settings.poll_interval_hours)
     pending = None

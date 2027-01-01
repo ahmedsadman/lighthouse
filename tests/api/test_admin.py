@@ -205,20 +205,25 @@ async def test_stats_include_company_boards(client, make_user, session, fixed_no
     from lighthouse.models import AppState, AtsBoard
 
     await login(client, make_user)
-    session.add_all([
-        AtsBoard(ats="greenhouse", slug="a", origin="dataset"),
-        AtsBoard(ats="greenhouse", slug="b", origin="dataset", active=False),
-        AtsBoard(ats="ashby", slug="c", origin="manual"),
-        AtsBoard(ats="lever", slug="d", origin="discovered"),
-    ])
+    session.add_all(
+        [
+            AtsBoard(ats="greenhouse", slug="a", origin="dataset"),
+            AtsBoard(ats="greenhouse", slug="b", origin="dataset", active=False),
+            AtsBoard(ats="ashby", slug="c", origin="manual"),
+            AtsBoard(ats="lever", slug="d", origin="discovered"),
+        ]
+    )
     old = fixed_now.now - timedelta(days=91)
     session.add(AppState(key="ats_dataset_checked_at", value=fixed_now.now.isoformat(), updated_at=fixed_now.now))
     session.add(AppState(key="ats_dataset_changed_at", value=old.isoformat(), updated_at=old))
     await session.commit()
     boards = (await client.get("/api/admin/stats")).json()["boards"]
     assert boards == {
-        "active": 3, "total": 4, "by_origin": {"dataset": 2, "manual": 1, "discovered": 1},
-        "dataset_checked_at": "2026-12-28T09:00:00+00:00", "dataset_changed_at": "2026-09-28T09:00:00+00:00",
+        "active": 3,
+        "total": 4,
+        "by_origin": {"dataset": 2, "manual": 1, "discovered": 1},
+        "dataset_checked_at": "2026-12-28T09:00:00+00:00",
+        "dataset_changed_at": "2026-09-28T09:00:00+00:00",
         "dataset_stale": True,
     }
 

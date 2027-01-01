@@ -18,12 +18,8 @@ STATS_WINDOW = timedelta(days=30)
 
 @router.get("/users")
 async def list_users(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
-    titles = (
-        select(SearchTitle.user_id, func.count().label("n")).group_by(SearchTitle.user_id).subquery()
-    )
-    locs = (
-        select(SearchLocation.user_id, func.count().label("n")).group_by(SearchLocation.user_id).subquery()
-    )
+    titles = select(SearchTitle.user_id, func.count().label("n")).group_by(SearchTitle.user_id).subquery()
+    locs = select(SearchLocation.user_id, func.count().label("n")).group_by(SearchLocation.user_id).subquery()
     stmt = (
         select(User, func.coalesce(titles.c.n, 0), func.coalesce(locs.c.n, 0))
         .outerjoin(titles, titles.c.user_id == User.id)

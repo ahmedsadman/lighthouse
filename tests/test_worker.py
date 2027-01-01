@@ -2,8 +2,8 @@ import asyncio
 import os
 import subprocess
 import sys
-from pathlib import Path
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -203,8 +203,9 @@ async def test_run_forever_stops_and_survives_tick_error(engine, settings, monke
 
     monkeypatch.setattr(worker, "tick", flaky)
     await asyncio.wait_for(
-        worker.run_forever(settings, make_session_factory(engine), poll_seconds=0, runner=FakeRunner(engine),
-                           stop=stop),
+        worker.run_forever(
+            settings, make_session_factory(engine), poll_seconds=0, runner=FakeRunner(engine), stop=stop
+        ),
         5,
     )
     assert n == 2
@@ -232,8 +233,9 @@ async def test_migration_pending_against_real_alembic(tmp_path, monkeypatch):
     async with other() as db:
         assert await worker.migration_pending(db, head) is True  # no revision
     env = {"DATABASE_URL": url, "PATH": os.environ["PATH"]}
-    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=root, env=env,
-                       capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=root, env=env, capture_output=True, text=True
+    )
     assert r.returncode == 0, r.stderr
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -300,8 +302,9 @@ async def test_run_one_gives_llm_its_own_long_timeout_client(engine, child_env):
     seen = {}
 
     async def fake_execute(session_factory, run_id, sources, llm, settings, heartbeat):
-        seen.update(run_id=run_id, timeout=llm._http.timeout, routing=llm._routing,
-                    sources=[type(s).__name__ for s in sources])
+        seen.update(
+            run_id=run_id, timeout=llm._http.timeout, routing=llm._routing, sources=[type(s).__name__ for s in sources]
+        )
 
     child_env.setenv("OPENROUTER_REASONING", "Minimal")
     child_env.setenv("OPENROUTER_PROVIDER_SORT", "latency")
@@ -309,10 +312,19 @@ async def test_run_one_gives_llm_its_own_long_timeout_client(engine, child_env):
     assert await worker.run_one(7) == 0
     assert seen["run_id"] == 7
     assert seen["timeout"] == httpx.Timeout(120)
-    assert seen["routing"] == {"provider": {"require_parameters": True, "sort": "latency"},
-                               "reasoning": {"effort": "minimal"}}
-    assert seen["sources"] == ["GreenhouseSource", "AshbySource", "LeverSource", "HimalayasSource",
-                               "ArbeitnowSource", "HNSource", "WWRSource"]
+    assert seen["routing"] == {
+        "provider": {"require_parameters": True, "sort": "latency"},
+        "reasoning": {"effort": "minimal"},
+    }
+    assert seen["sources"] == [
+        "GreenhouseSource",
+        "AshbySource",
+        "LeverSource",
+        "HimalayasSource",
+        "ArbeitnowSource",
+        "HNSource",
+        "WWRSource",
+    ]
 
 
 async def test_run_one_marks_queued_run_failed_and_exits_non_zero(engine, child_env, fixed_now):
@@ -398,11 +410,14 @@ async def test_child_exit_zero_leaves_the_run_status(engine, fixed_now, status):
     assert proc.events == ["start", "close"]
 
 
-@pytest.mark.parametrize(("exitcode", "status", "message"), [
-    (2, "running", "run process exited with code 2"),
-    (-9, "running", "run process killed by signal 9 (out of memory?)"),
-    (-11, "queued", "run process killed by signal 11"),
-])
+@pytest.mark.parametrize(
+    ("exitcode", "status", "message"),
+    [
+        (2, "running", "run process exited with code 2"),
+        (-9, "running", "run process killed by signal 9 (out of memory?)"),
+        (-11, "queued", "run process killed by signal 11"),
+    ],
+)
 async def test_child_failure_marks_unfinished_run_failed(engine, fixed_now, exitcode, status, message):
     run = await _run_child(engine, status, _fake_runner(FakeContext(exitcode=exitcode)))
     assert (run.status, run.error_summary, run.finished_at) == ("failed", message, fixed_now.now)
@@ -440,7 +455,8 @@ def _exit_with_code_3(run_id):
 
 async def test_real_child_process_exit_code_marks_the_run_failed(engine, fixed_now):
     run = await _run_child(
-        engine, "running",
+        engine,
+        "running",
         lambda sf: worker.ChildProcessRunner(sf, target=_exit_with_code_3, poll_seconds=0.05),
     )
     assert (run.status, run.error_summary) == ("failed", "run process exited with code 3")
