@@ -416,12 +416,16 @@ export function AdminRuns() {
 
   useEffect(() => {
     void load();
+    // Mount-only fetch; load() reads state through refs and setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!busy) return;
     const id = setInterval(() => void load(), POLL_MS);
     return () => clearInterval(id);
+    // Restart polling only when busy flips; load() is not a stable identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
   async function runNow() {

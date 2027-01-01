@@ -25,7 +25,7 @@ interface Opts {
   me?: Me;
   locations?: unknown[];
   titles?: unknown[];
-  post?: (path: string, body: any) => Response;
+  post?: (path: string, body: { title: string }) => Response;
 }
 
 function setup(o: Opts = {}) {
@@ -101,7 +101,7 @@ test("removing a location calls DELETE", async () => {
 test("timezone defaults to browser zone when unset and is saved with the profile", async () => {
   vi.spyOn(Intl, "DateTimeFormat").mockImplementation((() => ({
     resolvedOptions: () => ({ timeZone: "Asia/Dhaka" }),
-  })) as any);
+  })) as never);
   const { fn } = setup({ me: { ...ME, residence_country: "PK" } });
   expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("Asia/Dhaka");
   await waitFor(() =>

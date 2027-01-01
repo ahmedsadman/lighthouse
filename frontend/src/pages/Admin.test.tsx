@@ -389,11 +389,11 @@ test("run now is disabled when a listed run is running, and polls every 10s unti
     if (ms !== 10_000) return realSet(cb, ms);
     timers.push({ cb, cleared: false });
     return -timers.length; // negative ids mark our fake timers
-  }) as any);
+  }) as never);
   vi.spyOn(globalThis, "clearInterval").mockImplementation(((id: number) => {
     if (id < 0) timers[-id - 1].cleared = true;
     else realClear(id);
-  }) as any);
+  }) as never);
   let status = "running";
   const fn = setup({ runs: () => [run({ id: 1, status, started_at: null })] });
   await openRuns();
@@ -606,6 +606,7 @@ test("company boards warn when the dataset was never imported", async () => {
 });
 
 test("stats without boards or labels (older server) still render", async () => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- destructured only to drop them
   const { boards: _b, source_labels: _l, ...old } = STATS;
   setup({ stats: old, runs: () => [run({ details: { sources: { greenhouse: { fetched: 1 } } } })] });
   await openRuns();

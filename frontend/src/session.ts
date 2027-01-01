@@ -15,6 +15,7 @@ const BASE = "https://lighthouse.invalid";
 /** A place to return to after logging in: a path on this site (with its query and hash), or null for anything
  * else (other origins, protocol-relative or backslash tricks, the auth pages themselves). */
 export function safeReturnPath(raw: string | null | undefined): string | null {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this rejects
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(raw)) return null;
   let url: URL;
   try {
