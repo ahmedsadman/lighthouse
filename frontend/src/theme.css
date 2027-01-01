@@ -216,13 +216,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .chip { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--rule); font-size: var(--text-sm); color: var(--ink-2); }
 
-/* shared: a stepper (Settings) */
-.stepper { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch); padding: 0 var(--space-3); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); }
-.stepper button { width: 32px; height: 32px; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); cursor: pointer; }
-.stepper button:disabled { color: var(--ink-3); border-color: var(--rule); cursor: default; }
-.stepper button.link { width: auto; border: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; padding: 0 2px; }
-.stepper-val { min-width: 28px; text-align: center; }
-
 /* a text button that reads as a link, with a 44px tap area */
 .linkbtn { display: inline-flex; align-items: center; min-height: var(--touch); margin: -12px 0; padding: 0 var(--space-1); border: 0; background: none; color: var(--ink-2); font-size: var(--text-sm); font-weight: 500; text-decoration: underline; text-decoration-color: #9fb6c1; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
 .linkbtn:hover { color: var(--ink); text-decoration-color: currentColor; }
@@ -375,35 +368,85 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
   .jd { padding: var(--space-8) var(--space-9) var(--space-8) var(--space-10); }
 }
 
-/* ---------- settings page (redone in the Settings task) ---------- */
-.settings .layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: var(--space-6); }
-.settings .side { position: sticky; top: var(--space-4); align-self: start; }
-.settings .side a { display: flex; align-items: center; min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; margin-bottom: 2px; }
-.settings .side a:hover { background: var(--surface); color: var(--ink); }
-.settings .card h2 { margin: 0 0 2px; }
-.settings .hint { color: var(--ink-2); margin: 0 0 var(--space-4); font-size: 14px; }
-.settings .hint.top-gap { margin: var(--space-3) 0 0; }
-.settings .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
-.settings label.l { display: block; font-size: var(--text-sm); font-weight: 600; color: var(--ink); margin-bottom: var(--space-1); }
-.settings select, .settings .add-row input { width: 100%; min-width: 0; min-height: var(--touch); border: 1px solid var(--edge); border-radius: var(--radius); padding: 0 var(--space-3); background: var(--surface); }
-.settings .input { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-height: var(--touch); border: 1px solid var(--edge); border-radius: var(--radius); padding: var(--space-1) var(--space-2); background: var(--surface); }
-.settings .input select.bare { width: auto; flex: 1; min-width: 140px; border: 0; background: none; min-height: 34px; padding: 0 var(--space-1); color: var(--ink-2); }
-.settings .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
-.settings .chip.sel { background: var(--paper); border-color: var(--rule); color: var(--ink); font-weight: 500; }
-.settings .chip.big { font-size: 14px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
-.settings .chip .x { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px -4px 0; border: 0; border-radius: var(--radius-sm); background: none; padding: 0; font-size: 18px; line-height: 1; color: var(--ink-2); cursor: pointer; }
-.settings .chip .x:hover { background: var(--shallows); color: var(--ink); }
-.settings .add-row { display: grid; gap: var(--space-3); align-items: center; }
-.settings .add-row.three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-.settings .add-row.two { grid-template-columns: minmax(0, 1fr) auto; }
-.settings .yoe-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.settings .stepper-val { min-width: 70px; }
-.settings .account-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.settings .savebar { display: flex; justify-content: flex-end; padding-top: var(--space-1); min-height: 22px; }
+/* ---------- settings: one column of ruled sections ---------- */
+.set-col { max-width: 680px; margin: 0 auto; }
+.set-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin-bottom: var(--space-2); }
+.set-head h1 { margin: 0; }
+.save-state { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 28px; margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.save-state.ok { color: var(--ink); }
+.save-state.ok .btn-icon { stroke-width: 2.4; }
+.save-state.bad { color: var(--danger); font-weight: 600; }
+.save-state .spinner { width: 14px; height: 14px; }
+.set-note { margin: 0 0 var(--space-2); color: var(--ink-2); font-size: var(--text-sm); }
+
+.set-sec { padding: var(--space-6) 0 var(--space-7); border-top: 1px solid var(--rule); }
+.set-note + .set-sec, .set-note + .field-err + .set-sec { margin-top: var(--space-5); }
+.set-sec h2 { font-size: var(--text-lg); line-height: 1.25; margin: 0 0 var(--space-1); }
+.set-hint { margin: 0 0 var(--space-4); color: var(--ink-2); }
+.set-hint.after { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+.set-empty { margin: 0 0 var(--space-4); color: var(--ink-2); font-style: italic; }
+.set-label { display: block; margin: 0 0 var(--space-1); font-weight: 600; }
+.set-label.gap { margin-top: var(--space-5); }
+.set-label .opt { font-weight: 400; color: var(--ink-2); }
+
+/* inputs: full width, allowed to shrink (long country names must never widen the page) */
+.settings select, .settings input:not([type="radio"]) {
+  display: block; width: 100%; min-width: 0; max-width: 100%; min-height: var(--touch);
+  padding: 0 var(--space-3); border: 1px solid var(--edge); border-radius: var(--radius);
+  background-color: var(--surface); color: var(--ink); text-overflow: ellipsis;
+}
+.settings input::placeholder { color: var(--ink-3); opacity: 1; }
+.settings select:focus-visible, .settings input:focus-visible { outline-offset: 1px; }
+.settings [aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+
+.field-err { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-2) 0 0; color: var(--danger); font-size: var(--text-sm); font-weight: 500; overflow-wrap: anywhere; }
+.field-err .btn-icon { width: 16px; height: 16px; margin-top: 1px; }
+
+/* what are you looking for: a radio group of three options */
+.focus-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.focus-opt { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-3); row-gap: 2px; align-content: start; min-height: var(--touch); padding: var(--space-3) var(--space-4) var(--space-3) var(--space-3); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.focus-opt:hover { border-color: var(--ink); }
+.focus-opt input { grid-row: 1 / span 2; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--ink); cursor: pointer; }
+.focus-opt input:focus-visible { outline-offset: 3px; }
+.focus-t { font-weight: 700; }
+.focus-d { font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); }
+.focus-opt:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+
+/* chosen titles, places and citizenships: removable tags */
+.tags { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; }
+.tag { display: inline-flex; align-items: center; max-width: 100%; min-height: 40px; padding-left: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); font-weight: 500; }
+.tag-t { min-width: 0; overflow-wrap: anywhere; padding: var(--space-1) 0; }
+.tag-x { flex-shrink: 0; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
+.tag-x:hover { color: var(--danger); background: var(--danger-bg); }
+.tag-x:focus-visible { outline-offset: -4px; }
+.tag-x .btn-icon { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .tag { min-height: var(--touch); }
+  .tag-x { width: var(--touch); height: var(--touch); }
+}
+
+/* add a title / a place: the field and an Add button (same treatment for both) */
+.add-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: end; }
+.add-row.place { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.add-f { min-width: 0; }
+.add-row .btn { min-width: 112px; }
+
+.settings .yoe-row { justify-content: flex-start; gap: var(--space-5); flex-wrap: wrap; }
+.settings .yoe-label { font-weight: 600; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.account-row p { margin: 0; color: var(--ink-2); min-width: 0; }
+.acct-email { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+
 @media (max-width: 719.98px) {
-  .settings .layout { grid-template-columns: minmax(0, 1fr); }
-  .settings .side { position: static; display: flex; flex-wrap: wrap; gap: var(--space-1); }
-  .settings .row2, .settings .add-row.three { grid-template-columns: minmax(0, 1fr); }
+  /* the save state stays in view while scrolling */
+  .set-head { position: sticky; top: 0; z-index: 4; margin: calc(-1 * var(--space-5)) calc(-1 * var(--gutter)) var(--space-2); padding: var(--space-3) var(--gutter); background: var(--paper); border-bottom: 1px solid var(--rule); flex-wrap: nowrap; }
+  .set-head h1 { font-size: var(--text-lg); }
+  .save-state { text-align: right; }
+  .set-note { margin-top: var(--space-3); }
+  .focus-opts { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .add-row.place { grid-template-columns: minmax(0, 1fr) auto; }
+  .add-row.place .country { grid-column: 1 / -1; }
+  .add-row .btn { min-width: 0; }
 }
 
 /* ---------- admin pages (redone in the Admin task) ---------- */

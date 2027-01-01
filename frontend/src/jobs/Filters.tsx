@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
+import { YoeStepper } from "../components/YoeStepper";
 import type { Kind } from "./model";
 
 const KINDS: { value: Kind; label: string }[] = [
@@ -91,17 +92,7 @@ export function FilterControls({ hideSeen, onHideSeen, minYoe, onMinYoe, search 
       <div class="yoe" role="group" aria-labelledby="yoe-label" aria-describedby="yoe-hint">
         <div class="yoe-row">
           <span id="yoe-label" class="yoe-label">Minimum experience</span>
-          <div class="yoe-step">
-            <button type="button" aria-label="Decrease minimum experience" disabled={minYoe === null} onClick={() => onMinYoe(minYoe !== null && minYoe > 0 ? minYoe - 1 : null)}>
-              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
-            </button>
-            <span class="yoe-val num" data-testid="min-yoe" aria-live="polite">
-              {minYoe === null ? "Any" : `${minYoe}+ yrs`}
-            </span>
-            <button type="button" aria-label="Increase minimum experience" disabled={minYoe !== null && minYoe >= 40} onClick={() => onMinYoe((minYoe ?? 0) + 1)}>
-              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
-            </button>
-          </div>
+          <YoeStepper value={minYoe} onChange={onMinYoe} />
         </div>
         <p id="yoe-hint" class="yoe-hint">
           Saved as your default, the same setting as in Settings. Jobs that don't state experience always show.
