@@ -109,6 +109,7 @@ test("profile changes autosave after debounce", async () => {
 
 test("log out button and email", async () => {
   const { logout } = setup();
+  expect(screen.getByRole("main")).toHaveClass("page", "read"); // the reading column How it works shares
   expect(screen.getByTestId("account-email")).toHaveTextContent("a@b.co");
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   expect(logout).toHaveBeenCalled();

@@ -317,7 +317,7 @@ export function Settings() {
   else status = { tone: "idle", text: "Changes save automatically" };
 
   return (
-    <Page title="Settings" class="settings">
+    <Page title="Settings" class="settings read">
       <div class="set-col">
         <div class="set-head">
           <h1>Settings</h1>

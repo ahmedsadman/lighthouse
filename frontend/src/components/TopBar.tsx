@@ -98,6 +98,7 @@ export function TopBar() {
                 </a>
               ))}
             </nav>
+            <span class="topbar-sounding" aria-hidden="true" />
             <div class="topbar-end">
               <RunStatus me={me} />
               <AccountMenu me={me} logout={logout} />

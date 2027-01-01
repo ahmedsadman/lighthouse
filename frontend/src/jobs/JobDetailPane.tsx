@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatDate } from "../time";
 import {
   JobDetail,
@@ -55,6 +56,35 @@ function AsPosted({ text }: { text: string }) {
     </details>
   );
 }
+
+/** The posting's own wording, clamped to three lines with "Show all" when it runs longer. */
+function Clamped({ text, id }: { text: string; id: string }) {
+  const ref = useRef<HTMLQuoteElement>(null);
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const check = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, open]);
+  return (
+    <>
+      <blockquote ref={ref} id={id} class={open ? undefined : "clamp"}>“{text}”</blockquote>
+      {(overflows || open) && (
+        <button type="button" class="linkbtn jd-ev-more" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
+}
+
+const NOT_CAPTURED = "The posting's wording wasn't captured.";
 
 /** Remote jobs open to a list of countries often repeat that list as their locations: show it once. */
 function repeatsScope(d: JobDetail): boolean {
@@ -136,12 +166,20 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
       )}
       {job.closed && <p class="jd-note">This posting has closed.</p>}
 
-      {quotes.length > 0 && (
+      {detail && (
         <div class="jd-ev">
           <h2 class="caps">From the posting</h2>
-          {quotes.map((q) => (
-            <blockquote key={q}>“{q}”</blockquote>
-          ))}
+          {remote ? (
+            detail.location_raw ? (
+              <Clamped key={job.id} text={detail.location_raw} id={`jd-ev-${job.id}`} />
+            ) : (
+              <p class="jd-ev-none">{NOT_CAPTURED}</p>
+            )
+          ) : quotes.length > 0 ? (
+            quotes.map((q) => <blockquote key={q}>“{q}”</blockquote>)
+          ) : (
+            <p class="jd-ev-none">{NOT_CAPTURED}</p>
+          )}
         </div>
       )}
 
@@ -179,7 +217,7 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
             <dd><Fold items={detail.locations.map((p) => placeName(p))} max={FOLD} /></dd>
           </div>
         )}
-        {detail?.location_raw && (!detail.locations.length || detail.location_raw.length > 80) && (
+        {!remote && detail?.location_raw && (!detail.locations.length || detail.location_raw.length > 80) && (
           <div>
             <dt>As posted</dt>
             <dd><AsPosted text={detail.location_raw} /></dd>

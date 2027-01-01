@@ -184,18 +184,22 @@ function RunDetail({ run, labels, phone, id }: { run: Run; labels: Labels; phone
 
 /* ---------- trend ---------- */
 
+/** Bars need room for a date and a value under and over each one: fewer runs read better as lines of text. */
+export const TREND_BARS_MIN = 5;
+const BAR_H = 44;
+const BAR_MIN = 4;
+
+const pointDay = (p: TrendPoint) => (p.when ? day(p.when) : `Run ${p.id}`);
+const newText = (p: TrendPoint) => (p.newJobs == null ? "— new" : `${num(p.newJobs)} new`);
+
+/** One measure as bars, oldest to newest, each labelled with its value above and its date below. */
 function TrendBars({ label, points, value, format }: { label: string; points: TrendPoint[]; value: (p: TrendPoint) => number | null; format: (n: number) => string }) {
   const values = points.map(value);
   const known = values.filter((v): v is number => v != null);
   if (known.length < 2) return null;
   const max = Math.max(...known) || 1;
-  const W = 240;
-  const H = 44;
-  const gap = 3;
-  const bw = (W - gap * (points.length - 1)) / points.length;
   const latest = values[values.length - 1];
   const avg = known.reduce((a, b) => a + b, 0) / known.length;
-  const described = points.map((p, i) => `${p.when ? day(p.when) : `run ${p.id}`} ${values[i] == null ? "not recorded" : format(values[i]!)}`).join(", ");
   return (
     <figure class="trend">
       <figcaption>
@@ -204,19 +208,33 @@ function TrendBars({ label, points, value, format }: { label: string; points: Tr
           last {latest == null ? "—" : format(latest)} · avg {format(avg)}
         </span>
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label}, oldest to newest: ${described}`}>
-        <line class="trend-base" x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} />
-        {values.map((v, i) => {
-          if (v == null) return null;
-          const h = Math.max(1.5, (v / max) * (H - 2));
+      <ol class="trend-bars" aria-label={`${label}, oldest to newest`}>
+        {points.map((p, i) => {
+          const v = values[i];
+          const h = v == null || v <= 0 ? 0 : Math.max(BAR_MIN, Math.round((v / max) * BAR_H));
           return (
-            <rect key={points[i].id} class={i === values.length - 1 ? "trend-bar last" : "trend-bar"} x={i * (bw + gap)} y={H - h} width={bw} height={h} rx="1.5">
-              <title>{`${points[i].when ? day(points[i].when!) : `Run ${points[i].id}`}: ${format(v)}`}</title>
-            </rect>
+            <li key={p.id} class={i === points.length - 1 ? "last" : undefined}>
+              <span class="trend-v num">{v == null ? "—" : format(v)}</span>
+              <span class="trend-bar" style={{ height: `${h}px` }} aria-hidden="true" />
+              <span class="trend-d">{pointDay(p)}</span>
+            </li>
           );
         })}
-      </svg>
+      </ol>
     </figure>
+  );
+}
+
+/** A few runs: one line each, newest first ("Dec 31 · $0.020 · 27 new"). */
+function TrendRows({ points }: { points: TrendPoint[] }) {
+  return (
+    <ul class="trend-rows num">
+      {[...points].reverse().map((p) => (
+        <li key={p.id}>
+          {pointDay(p)} · {costText(p.cost)} · {newText(p)}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -277,8 +295,14 @@ function LastRun({ run, runs, labels }: { run: Run | undefined; runs: Run[]; lab
       {points.length >= 2 && (
         <div class="health-trend">
           <h3 class="caps">Last {points.length} runs</h3>
-          <TrendBars label="Cost per run" points={points} value={(p) => p.cost} format={costText} />
-          <TrendBars label="New for users" points={points} value={(p) => p.newJobs} format={(n) => num(Math.round(n))} />
+          {points.length < TREND_BARS_MIN ? (
+            <TrendRows points={points} />
+          ) : (
+            <>
+              <TrendBars label="Cost per run" points={points} value={(p) => p.cost} format={costText} />
+              <TrendBars label="New for users" points={points} value={(p) => p.newJobs} format={(n) => num(Math.round(n))} />
+            </>
+          )}
         </div>
       )}
     </section>

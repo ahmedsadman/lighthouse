@@ -180,10 +180,10 @@ export function remoteScopeText(type: string | null, values: unknown[]): string 
 
 // ─── meta line ──
 
-/** "Python · PyTorch · +4": three items at most. */
+/** "Python · PyTorch · +4 skills": three items at most. */
 export function skillsLine(reqs: string[]): string {
   if (reqs.length <= 3) return reqs.join(" · ");
-  return [...reqs.slice(0, 2), `+${reqs.length - 2}`].join(" · ");
+  return [...reqs.slice(0, 2), `+${reqs.length - 2} skills`].join(" · ");
 }
 
 /** "5+ yrs" ("5+ years" when `long`); "" when not stated. */

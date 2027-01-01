@@ -246,6 +246,9 @@ test("shell: admins get an Admin tab with the pending approvals count", async ()
   const links = await screen.findAllByRole("link", { name: "Admin, 2 pending approvals" });
   expect(links).toHaveLength(2);
   expect(links[0]).toHaveAttribute("href", "/admin");
+  // the count is text after the label, never a filled disc
+  for (const l of links) expect(l).toHaveTextContent("Admin · 2");
+  expect(document.querySelector(".count")).toBeNull();
 });
 
 test("shell: no count when nobody is waiting", async () => {

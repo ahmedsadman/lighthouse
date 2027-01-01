@@ -40,18 +40,18 @@ export function mainLinks(me: Me): NavLink[] {
   ];
 }
 
-/** The label plus an optional count; the count is read out as words. */
+/** The label plus an optional count as text ("Admin · 2"); the count is read out as words. */
 export function LinkLabel({ link }: { link: NavLink }) {
   const n = link.count ?? 0;
   return (
-    <>
-      <span class="label">{link.label}</span>
+    <span class="label">
+      {link.label}
       {n > 0 && (
         <>
-          <span class="count num" aria-hidden="true">{n}</span>
+          <span class="num" aria-hidden="true"> · {n}</span>
           <span class="vh">, {n} pending approval{n === 1 ? "" : "s"}</span>
         </>
       )}
-    </>
+    </span>
   );
 }

@@ -64,13 +64,14 @@ test("pending users come first as a queue with Approve and Reject; approving mov
       }
     },
   });
-  expect(await screen.findByText("1 pending")).toBeInTheDocument();
+  expect(await screen.findByRole("tab", { name: /^Users\s*· 1 pending$/ })).toHaveTextContent("Users · 1 pending");
+  expect(document.querySelector(".count")).toBeNull();
   const queue = within(screen.getByRole("region", { name: /Waiting for approval · 1/ }));
   expect(queue.getByText("new@x.io")).toBeInTheDocument();
   expect(queue.getByRole("button", { name: "Reject new@x.io" })).toBeVisible();
   expect(within(screen.getByRole("region", { name: /Other users · 1/ })).getByText("old@x.io")).toBeInTheDocument();
   fireEvent.click(queue.getByRole("button", { name: "Approve new@x.io" }));
-  await waitFor(() => expect(screen.queryByText("1 pending")).toBeNull());
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Users" })).toBeInTheDocument());
   expect(screen.queryByRole("region", { name: /Waiting for approval/ })).toBeNull();
   expect(screen.getAllByText("Approved")).toHaveLength(2);
   expect(sent(fn, "/api/admin/users/2/approve", "POST")).toBe(true);
@@ -167,7 +168,7 @@ test("variants drawer: legend, chips, and a status only after Regenerate, per ti
           ])
         : undefined,
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Title variants" }));
   expect((await screen.findByText("ETL Developer")).closest(".chip")).toHaveClass("llm");
   expect(screen.getByText("Built-in", { selector: ".variants-legend .chip" })).toBeInTheDocument();
   expect(screen.getByText("Generated", { selector: ".variants-legend .chip" })).toBeInTheDocument();
@@ -182,7 +183,7 @@ test("variants drawer: legend, chips, and a status only after Regenerate, per ti
 
 test("variants load failure shows an error", async () => {
   setup({ users: () => [user({ id: 2 })], routes: (_m, p) => (p === "/api/admin/users/2/variants" ? json({}, 500) : undefined) });
-  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Title variants" }));
   expect(await screen.findByText("Couldn't load variants.")).toBeInTheDocument();
 });
 
@@ -198,7 +199,7 @@ test("regenerate survives a failed reload", async () => {
       if (p === "/api/admin/users/2/variants") return posted ? json({}, 500) : json([{ title_id: 9, title: "Data Engineer", chips: [] }]);
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Variants" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Title variants" }));
   fireEvent.click(await screen.findByRole("button", { name: "Regenerate Data Engineer" }));
   expect(await screen.findByText(/couldn't be refreshed/)).toBeInTheDocument();
   expect(screen.getByText("Data Engineer", { selector: "b" })).toBeInTheDocument();
@@ -208,7 +209,9 @@ test("registered shows a plain date and last active reads in words", async () =>
   setup({ users: () => [user({ created_at: "2026-12-20T10:00:00Z", last_active_at: null }), user({ id: 3, email: "o@x.io", online: true })] });
   expect(await screen.findAllByText("Dec 20, 2026")).toHaveLength(2);
   expect(screen.getByText("Never active")).toBeInTheDocument();
-  expect(screen.getByText("Online now")).toBeInTheDocument();
+  // a filled dot like the other status words, not the hollow "in progress" ring
+  expect(screen.getByText("Online now")).toHaveClass("st", "live");
+  expect(screen.getByText("Online now")).not.toHaveClass("busy");
 });
 
 test("phone: users are stacked cards with their actions visible, no table", async () => {
@@ -216,7 +219,7 @@ test("phone: users are stacked cards with their actions visible, no table", asyn
   setup({ users: () => [user({ id: 2 }), user({ id: 3, email: "p@x.io", status: "pending" })] });
   const card = (await screen.findByText("u@x.io")).closest("li") as HTMLElement;
   expect(card).toHaveClass("user-card");
-  expect(within(card).getByRole("button", { name: "Variants" })).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Title variants" })).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "More actions for u@x.io" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve p@x.io" })).toBeInTheDocument();
   expect(screen.queryByRole("table")).toBeNull();
@@ -344,17 +347,40 @@ test("last run: a run with fetch errors is not just OK; the errors are listed by
   expect(problems.getByText("We Work Remotely: 9 fetch errors")).toBeInTheDocument();
 });
 
-test("last run shows a cost and new-jobs trend with a text alternative", async () => {
+test("last run: under five finished runs the trend is lines of text, newest first", async () => {
   setup({
     runs: () => [
-      run({ id: 3, started_at: "2026-12-28T09:00:00Z", cost_usd: 0.071, details: { funnel: { new_user_rows: 57 } } }),
-      run({ id: 2, started_at: "2026-12-26T09:00:00Z", cost_usd: 0.05, details: { funnel: { new_user_rows: 12 } } }),
+      run({ id: 3, started_at: "2026-12-31T09:00:00Z", cost_usd: 0.02, details: { funnel: { new_user_rows: 27 } } }),
+      run({ id: 2, started_at: "2026-12-29T09:00:00Z", cost_usd: 0.05, details: null }),
     ],
   });
   await openRuns();
-  const cost = await screen.findByRole("img", { name: /^Cost per run, oldest to newest:/ });
-  expect(cost.getAttribute("aria-label")).toMatch(/Dec 26 \$0\.050, Dec 28 \$0\.071/);
-  expect(screen.getByRole("img", { name: /^New for users, oldest to newest: Dec 26 12, Dec 28 57/ })).toBeInTheDocument();
+  expect(await screen.findByText("Last 2 runs")).toBeInTheDocument();
+  const rows = [...document.querySelectorAll(".trend-rows li")].map((li) => li.textContent);
+  expect(rows).toEqual(["Dec 31 · $0.020 · 27 new", "Dec 29 · $0.050 · — new"]);
+  expect(document.querySelector(".trend-bars")).toBeNull();
+});
+
+test("last run: five or more runs show bars, each labelled with its date and value, never under 4px", async () => {
+  const costs = [0.0005, 0.05, 0.06, 0.04, 0.071];
+  setup({
+    runs: () =>
+      costs
+        .map((c, i) => run({ id: i + 1, started_at: `2026-12-${20 + 2 * i}T09:00:00Z`, cost_usd: c, details: { funnel: { new_user_rows: 10 + i } } }))
+        .reverse(),
+  });
+  await openRuns();
+  expect(await screen.findByText("Last 5 runs")).toBeInTheDocument();
+  const cost = within(screen.getByRole("list", { name: "Cost per run, oldest to newest" }));
+  const items = cost.getAllByRole("listitem");
+  expect(items.map((li) => li.textContent)).toEqual(["$0.001Dec 20", "$0.050Dec 22", "$0.060Dec 24", "$0.040Dec 26", "$0.071Dec 28"]);
+  expect(items[4]).toHaveClass("last");
+  const heights = items.map((li) => parseFloat((li.querySelector(".trend-bar") as HTMLElement).style.height));
+  expect(Math.min(...heights)).toBe(4);
+  expect(Math.max(...heights)).toBe(44);
+  const fresh = within(screen.getByRole("list", { name: "New for users, oldest to newest" }));
+  expect(fresh.getAllByRole("listitem")[0]).toHaveTextContent("10Dec 20");
+  expect(document.querySelector(".trend-rows")).toBeNull();
 });
 
 test("runs table: labelled token columns, h/m durations, right-aligned numbers", async () => {
@@ -529,7 +555,7 @@ test("the top bar's pending count is refreshed when this list disagrees with it"
       <Admin />
     </MeContext.Provider>,
   );
-  await screen.findByText("1 pending");
+  await screen.findByRole("tab", { name: /1 pending/ });
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 });
 
@@ -541,7 +567,7 @@ test("no refresh when the pending counts agree", async () => {
       <Admin />
     </MeContext.Provider>,
   );
-  await screen.findByText("1 pending");
+  await screen.findByRole("tab", { name: /1 pending/ });
   await new Promise((r) => setTimeout(r, 20));
   expect(refresh).not.toHaveBeenCalled();
 });

@@ -109,7 +109,7 @@ function where(u: AdminUser): string {
 }
 
 function lastActive(u: AdminUser) {
-  if (u.online) return <span class="st busy">Online now</span>;
+  if (u.online) return <span class="st live">Online now</span>;
   return u.last_active_at ? `Active ${relativeAgo(u.last_active_at)}` : "Never active";
 }
 
@@ -247,7 +247,7 @@ export function AdminUsers({ state }: { state: UsersState }) {
           </button>
         )}
         <button type="button" class="btn sm" aria-expanded={open === u.id} aria-controls={open === u.id ? drawer : undefined} onClick={() => setOpen(open === u.id ? null : u.id)}>
-          Variants
+          Title variants
         </button>
         {items.length > 0 && <MoreMenu label={`More actions for ${u.email}`} items={items} />}
       </div>

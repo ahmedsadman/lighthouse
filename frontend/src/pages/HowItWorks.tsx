@@ -20,7 +20,7 @@ export function HowItWorks() {
   }, []);
 
   return (
-    <Page title="How it works" class="how">
+    <Page title="How it works" class="how read">
       <h1>How Lighthouse works</h1>
       <p class="sub">
         Lighthouse finds jobs you can realistically take: on-site jobs abroad with relocation or visa support in the

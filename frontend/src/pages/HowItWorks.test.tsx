@@ -31,6 +31,11 @@ test("explains the cadence, the checking steps, new vs seen, the focus and the s
   expect(screen.getByRole("link", { name: "himalayas.app" })).toBeInTheDocument();
 });
 
+test("shares the reading column with Settings", () => {
+  renderAs(null);
+  expect(screen.getByRole("main")).toHaveClass("page", "read");
+});
+
 test("the verdict legend uses the verdict colours and the Jobs wording", () => {
   renderAs(null);
   const legend = document.querySelector("dl.legend") as HTMLElement;

@@ -41,13 +41,15 @@ export function FiltersButton({ open, count, busy, onClick }: FiltersButtonProps
   return (
     <button type="button" class="btn filters-btn" aria-expanded={open} aria-controls="job-filters" onClick={onClick}>
       {busy ? <span class="spinner" aria-hidden="true" /> : <FiltersIcon />}
-      Filters
-      {count > 0 && (
-        <>
-          <span class="count num" aria-hidden="true">{count}</span>
-          <span class="vh">, {count} on</span>
-        </>
-      )}
+      <span>
+        Filters
+        {count > 0 && (
+          <>
+            <span class="num" aria-hidden="true"> · {count}</span>
+            <span class="vh">, {count} on</span>
+          </>
+        )}
+      </span>
     </button>
   );
 }

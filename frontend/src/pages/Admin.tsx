@@ -65,7 +65,7 @@ export function Admin() {
       <h1>Admin</h1>
       <div class="tabs" role="tablist" aria-label="Admin sections" onKeyDown={onKeyDown}>
         <button {...tabProps("users")}>
-          Users{pending > 0 && <span class="count">{pending} pending</span>}
+          Users{pending > 0 && <span class="num"> · {pending} pending</span>}
         </button>
         <button {...tabProps("runs")}>Runs</button>
       </div>

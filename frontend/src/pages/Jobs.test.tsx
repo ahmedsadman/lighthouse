@@ -101,7 +101,7 @@ test("an entry has three lines: title and company, the verdict in its colour, an
   expect(link).toHaveTextContent("Acme");
   const verdict = within(link).getByText("Visa sponsored · Berlin, Germany");
   expect(verdict).toHaveClass("v-visa");
-  expect(link.querySelector(".job-meta")).toHaveTextContent("3–5 yrs · Today · Greenhouse · Python · PyTorch · +2");
+  expect(link.querySelector(".job-meta")).toHaveTextContent("3–5 yrs · Today · Greenhouse · Python · PyTorch · +2 skills");
   expect(document.querySelector(".badge, .chip")).toBeNull();
 });
 
@@ -309,7 +309,9 @@ test("filters come from the URL", async () => {
   const p = new URL(calls(fn)[0], "http://x").searchParams;
   expect([p.get("kind"), p.get("hide_viewed"), p.get("q")]).toEqual(["remote", "true", "python"]);
   expect(screen.getByText(/Results for “python”/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("2");
+  const filters = screen.getByRole("button", { name: "Filters, 2 on" });
+  expect(filters).toHaveTextContent("Filters · 2");
+  expect(filters.querySelector(".count")).toBeNull();
 });
 
 test("hide seen in the filter sheet writes the URL", async () => {
@@ -390,9 +392,55 @@ test("detail: long location lists fold, other titles and the raw location show",
   expect(screen.getByText("Remote from")).toBeInTheDocument();
   expect(screen.queryByText("Locations (42)")).toBeNull();
   expect(screen.getAllByText("and 36 more")).toHaveLength(1);
-  expect(screen.getByText("show all")).toBeInTheDocument();
-  expect(screen.queryByText("From the posting")).toBeNull();
+  // the raw location is the posting's evidence for a remote verdict, shown once (no separate "As posted" row)
+  expect(screen.getByText("From the posting")).toBeInTheDocument();
+  expect(screen.getByText(`“${raw}”`)).toHaveClass("clamp");
+  expect(screen.queryByText("As posted")).toBeNull();
   expect(document.querySelector(".jd-where")).toHaveTextContent("Acme · 42 countries · Remote");
+});
+
+test("detail: a remote job's posted location is the evidence, clamped with Show all when it runs long", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("clamp") ? 200 : 66;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(66);
+  const raw = "Remote - " + Array.from({ length: 40 }, (_, i) => `Country ${i}`).join(", ");
+  setup([job({ match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
+    url: "/?job=1",
+    details: { 1: { work_mode: "remote", location_raw: raw, remote_scope_type: "worldwide", evidence: { relocation: null, visa: null } } },
+  });
+  const quote = await screen.findByText(`“${raw}”`);
+  expect(quote.closest(".jd-ev")).toHaveTextContent("From the posting");
+  expect(quote).toHaveClass("clamp");
+  const more = screen.getByRole("button", { name: "Show all" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(more).toHaveAttribute("aria-controls", quote.id);
+  fireEvent.click(more);
+  expect(quote).not.toHaveClass("clamp");
+  expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByText("As posted")).toBeNull();
+});
+
+test("detail: a short posted location needs no Show all", async () => {
+  setup([job({ match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
+    url: "/?job=1",
+    details: { 1: { work_mode: "remote", location_raw: "Remote, worldwide", remote_scope_type: "worldwide", evidence: { relocation: null, visa: null } } },
+  });
+  await screen.findByText("“Remote, worldwide”");
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+test("detail: a missing evidence sentence is said plainly, for relocation and remote jobs alike", async () => {
+  setup([job(), job({ id: 2, title: "Remote Engineer", match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
+    url: "/?job=1",
+    details: { 1: { evidence: { relocation: null, visa: null } }, 2: { location_raw: null, evidence: { relocation: null, visa: null } } },
+  });
+  const note = await screen.findByText("The posting's wording wasn't captured.");
+  expect(note.closest(".jd-ev")).toHaveTextContent("From the posting");
+  fireEvent.click(screen.getByRole("button", { name: "Jobs" }));
+  fireEvent.click(await screen.findByText("Remote Engineer"));
+  await waitFor(() => expect(location.search).toBe("?job=2"));
+  expect(await screen.findByText("The posting's wording wasn't captured.")).toBeInTheDocument();
 });
 
 test("detail: many office locations fold after six", async () => {

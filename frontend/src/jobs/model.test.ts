@@ -120,7 +120,7 @@ test("remote scope text", () => {
 test("skills line keeps three items at most", () => {
   expect(skillsLine([])).toBe("");
   expect(skillsLine(["Python", "Go", "Rust"])).toBe("Python · Go · Rust");
-  expect(skillsLine(["Python", "PyTorch", "Go", "Rust", "C", "Java"])).toBe("Python · PyTorch · +4");
+  expect(skillsLine(["Python", "PyTorch", "Go", "Rust", "C", "Java"])).toBe("Python · PyTorch · +4 skills");
 });
 
 test("years of experience", () => {

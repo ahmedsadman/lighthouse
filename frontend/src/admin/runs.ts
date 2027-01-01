@@ -155,8 +155,9 @@ export interface TrendPoint {
   newJobs: number | null;
 }
 
-/** The last `n` finished runs, oldest first, for the cost and new-jobs trend. */
-export function trendRuns(runs: Run[], n = 12): TrendPoint[] {
+/** The last `n` finished runs, oldest first, for the cost and new-jobs trend (eight bars leave room for a date and a
+ * value on each). */
+export function trendRuns(runs: Run[], n = 8): TrendPoint[] {
   return runs
     .filter((r) => r.status === "ok" || r.status === "partial" || r.status === "failed")
     .slice(0, n)
