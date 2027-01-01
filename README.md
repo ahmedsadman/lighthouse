@@ -78,6 +78,7 @@ The dataset makes no promise of future updates (its snapshot says "Verified on 2
 | `LOOKBACK_DAYS` | 60 | Max posting age accepted at fetch time |
 | `ATS_DATASET_URL` | `https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv` | Company-board dataset downloaded by the worker; empty disables it (see Company boards) |
 | `ATS_DATASET_REFRESH_DAYS` | 30 | Days between dataset checks |
+| `TRUST_CF_CONNECTING_IP` | `false` | Rate-limit logins by `CF-Connecting-IP`; only behind Cloudflare with the origin locked to it (see Reverse proxy and HTTPS) |
 | `FETCH_CONCURRENCY` | 1 | Company boards fetched at the same time. 1 fetches one board at a time and keeps the worker's memory lowest (see Company boards) |
 
 `BIND_ADDR` (Docker only, default `127.0.0.1`) controls which host address the web port is published on. The Docker image also sets `LIGHTHOUSE_ALEMBIC_INI` and `LIGHTHOUSE_FRONTEND_DIST`; you should not need to change them.
@@ -116,7 +117,7 @@ Production runs at **https://lighthouse.muhib.me** on a VPS, deployed with [Kama
 
 **Every push to `main` that touches the app deploys it** (`.github/workflows/deploy.yml`):
 
-1. It works out what the push changed. `src/**`, `tests/**`, `migrations/**`, `pyproject.toml`, `uv.lock`, `alembic.ini`, `frontend/**`, `Dockerfile`, `.dockerignore`, `config/deploy.yml`, `.kamal/**` or `.github/workflows/**` deploy. Anything else (`docs/`, `*.md`, `Makefile`) deploys nothing.
+1. It works out what the push changed. `src/**`, `tests/**`, `migrations/**`, `pyproject.toml`, `uv.lock`, `alembic.ini`, `bin/**`, `frontend/**`, `Dockerfile`, `.dockerignore`, `config/deploy.yml`, `.kamal/**` or `.github/workflows/**` deploy. Anything else (`docs/`, `*.md`, `Makefile`) deploys nothing.
 2. It runs the same checks as pull requests (`checks.yml`) for the changed parts.
 3. It builds one `linux/amd64` image and pushes it to GHCR tagged `latest` and the commit SHA, with the `service` label Kamal requires. The SHA is also baked in as `APP_VERSION`.
 4. It runs `kamal deploy --skip-push --version <sha>`: Kamal fetches the app's env from Athena (see [Production env](#production-env)), pulls the image on the VPS, starts the new containers, waits for the web health check (`/status`), switches traffic and stops the old ones. Nothing is built on the VPS.
@@ -130,17 +131,23 @@ Deploys run one at a time, and GitHub keeps only one waiting: when pushes pile u
 
 **Changing the env:** change the value in Athena, then run the deploy workflow by hand. Kamal fetches the env on each deploy.
 
+**Re-running a deploy on the same commit** (a manual run after an env change, or re-running a failed deploy) restarts the containers with the same release version, so a run in progress is stopped and NOT restarted: check Admin → Runs and press Run now.
+
+**Migrations run inside kamal-proxy's deploy health-check window** (`deploy_timeout`, 30 s by default). A slow migration needs `proxy.deploy_timeout` raised in `config/deploy.yml`.
+
+**Concurrent deploys:** this repo and Roam both log the VPS in to GHCR with a job token, so two simultaneous deploys can make an image pull fail with "denied". Re-run the deploy.
+
 **During a deploy, the old and new web briefly share the database:** the new one runs its migrations, then the old one keeps serving on the migrated schema for a few seconds. Additive migrations are fine; one that drops or renames a column must ship in two deploys (stop using it, then remove it).
 
 **Running Kamal yourself** (logs, rollback): install Kamal 2.12.0 and set `SERVER_IP`, `KAMAL_REGISTRY_PASSWORD` (a GitHub token with `read:packages`), `ATHENA_URL` and `ATHENA_TOKEN` in your shell. Then, for example:
 
 ```sh
-kamal app logs                   # web
+kamal app logs -r web
 kamal app logs -r worker
 kamal rollback <older sha>       # Kamal keeps the last few containers
 ```
 
-The next deploy moves it forward again.
+Your SSH key must be accepted by the `deploy` user, and `curl` and `ruby` must be installed (`.kamal/secrets` uses them). A rollback only works back to a release with the same migrations: an older release fails to start against a newer schema. The next deploy moves it forward again.
 
 ### Production env
 
@@ -153,7 +160,7 @@ A new variable goes in three places: Athena, a line in `.kamal/secrets`, and the
 1. Point DNS for `lighthouse.muhib.me` at the VPS (Cloudflare, proxied, SSL mode Full (strict)).
 2. In Athena, create the project `lighthouse` with environment `prod`, add `OPENROUTER_API_KEY`, and create a read-only token for it.
 3. In the GitHub repository, create the `production` environment with the secrets `SERVER_IP` (the VPS address, e.g. `203.0.113.10`), `SSH_PRIVATE_KEY` (a key the `deploy` user accepts), `ATHENA_URL` (no trailing slash) and `ATHENA_TOKEN` (the token from step 2). Pulling from GHCR uses the workflow's own token.
-4. Merge to `main`; the first deploy runs.
+4. Merge to `main`; the first deploy runs (or run the deploy workflow by hand).
 5. Create the admin:
 
 ```sh
@@ -162,7 +169,7 @@ kamal app exec -i --roles web 'python -m lighthouse.cli create-admin <email>'
 
 ## Reverse proxy and HTTPS
 
-Lighthouse does not terminate TLS. Put it behind your own reverse proxy (Caddy, nginx, Traefik, ...) that proxies to port 8000 and sets `X-Forwarded-Proto`. The web process runs uvicorn with `--proxy-headers --forwarded-allow-ips='*'`, so the session cookie is marked `Secure` when the original request was HTTPS. Because it trusts forwarded headers from any address, port 8000 must not be reachable directly from untrusted networks. Compose therefore publishes it on `127.0.0.1` by default, which is right for a reverse proxy on the same host. Set `BIND_ADDR=0.0.0.0` in `.env` only if you understand that trust (for example the proxy runs on another machine and a firewall limits who can reach the port).
+Lighthouse does not terminate TLS. Put it behind your own reverse proxy (Caddy, nginx, Traefik, ...) that proxies to port 8000 and sets `X-Forwarded-Proto`. The web process runs uvicorn with `--proxy-headers --forwarded-allow-ips='*'`, so the session cookie is marked `Secure` when the original request was HTTPS. Because it trusts forwarded headers from any address, port 8000 must not be reachable directly from untrusted networks. Compose therefore publishes it on `127.0.0.1` by default, which is right for a reverse proxy on the same host. The login rate limit keys on the peer address; set `TRUST_CF_CONNECTING_IP=true` only when the app runs behind Cloudflare and the origin accepts traffic from Cloudflare only (production does), and it keys on `CF-Connecting-IP` instead. Set `BIND_ADDR=0.0.0.0` in `.env` only if you understand that trust (for example the proxy runs on another machine and a firewall limits who can reach the port).
 
 ## Local development
 
