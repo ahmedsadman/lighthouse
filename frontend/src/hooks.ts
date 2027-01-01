@@ -97,6 +97,8 @@ export function useDebouncedSave<T>(options: DebouncedSaveOptions<T>): Debounced
       if (w && opts.current.flushOnUnmount !== false) saveNow(w.value);
       else clearTimeout(timer.current);
     };
+    // saveNow only touches refs and stable setters, so the mount-time closure is always current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return { schedule, saveNow, pending };

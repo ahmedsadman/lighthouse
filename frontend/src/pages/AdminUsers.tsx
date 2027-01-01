@@ -58,6 +58,8 @@ export function useUsers(): UsersState {
 
   useEffect(() => {
     void reload();
+    // Mount-only fetch; reload() reads state through refs and setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return { users, loaded, error, reload };
@@ -150,6 +152,8 @@ function VariantsPanel({ user, onError, id }: { user: AdminUser; onError: (m: st
   }
   useEffect(() => {
     void load();
+    // Refetch only when the user changes; load() is not a stable identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.id]);
 
   async function regenerate(v: Variant) {

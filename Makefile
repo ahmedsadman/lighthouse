@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev up down restart ps logs logs-web logs-worker shell create-admin reset-password backup test
+.PHONY: help dev up down restart ps logs logs-web logs-worker shell create-admin reset-password backup test lint format check
 
 COMPOSE := docker compose
 CLI := $(COMPOSE) exec web python -m lighthouse.cli
@@ -52,3 +52,18 @@ backup: ## Save a consistent database snapshot to ./backups/
 test: ## Run the backend and frontend tests
 	uv run pytest -q
 	cd frontend && npm test
+
+lint: ## Lint the backend (ruff) and the frontend (eslint)
+	uv run ruff check .
+	cd frontend && npm run lint
+
+format: ## Format and auto-fix the backend and the frontend
+	uv run ruff format .
+	uv run ruff check . --fix
+	cd frontend && npm run format && npm run lint:fix
+
+check: ## Run everything CI runs: lint, format check, tests, build
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run pytest -q
+	cd frontend && npm run format:check && npm run lint && npm test && npm run build
