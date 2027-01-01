@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lighthouse import clock
@@ -123,11 +123,20 @@ async def _recover(session_factory: async_sessionmaker[AsyncSession], run_id: in
     log.warning("recovered stale run %d", run_id)
 
 
-async def _create_scheduled_run(session_factory: async_sessionmaker[AsyncSession]) -> int:
+async def _create_run(
+    session_factory: async_sessionmaker[AsyncSession], trigger: Literal["scheduled", "manual"]
+) -> int | None:
+    """Insert a queued run; None when another run is already queued or running (rejected by `ux_runs_one_active`,
+    e.g. another worker started one since this worker loaded its state)."""
     async with session_factory() as db:
-        run = Run(trigger="scheduled", status="queued", queued_at=clock.utcnow())
+        run = Run(trigger=trigger, status="queued", queued_at=clock.utcnow())
         db.add(run)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            log.info("another run is active; not creating a %s run", trigger)
+            return None
         return run.id
 
 
@@ -274,7 +283,11 @@ async def tick(
     if action[0] == "recover":
         await _recover(session_factory, action[1])
     elif action[0] == "start":
-        run_id = action[1] if action[1] is not None else await _create_scheduled_run(session_factory)
+        run_id = action[1]
+        if run_id is None:
+            run_id = await _create_run(session_factory, action[2])
+            if run_id is None:
+                return ("wait",)
         try:
             await runner(run_id, stop or asyncio.Event())
         except Exception as exc:
@@ -350,6 +363,7 @@ async def run_one(run_id: int) -> int:
             provider_sort=settings.openrouter_provider_sort,
         )
         try:
+            # None: another worker's run process claimed the run first; exit 0 so nobody marks that run failed.
             await execute_run(
                 session_factory, run_id, default_sources(), llm, settings, _heartbeat_for(session_factory, run_id)
             )

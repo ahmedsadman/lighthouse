@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lighthouse import clock
@@ -40,12 +41,16 @@ async def execute_run(
     llm: LLMClient,
     settings: Settings,
     heartbeat: Callable[[], Awaitable[None]],
-) -> RunReport:
-    """Run the pipeline for an existing `runs` row. Unexpected errors mark the run failed and are re-raised."""
+) -> RunReport | None:
+    """Run the pipeline for an existing queued `runs` row. Unexpected errors mark the run failed and are re-raised.
+
+    Returns None, leaving the row untouched, when the run is no longer queued (another worker claimed it)."""
     ctx = stages.RunContext(run_id=run_id, now=clock.utcnow(), llm=llm, heartbeat=heartbeat)
     try:
         async with session_factory() as db:
-            await _start(db, ctx)
+            if not await _start(db, ctx):
+                log.info("run %d already claimed", run_id)
+                return None
             report = await _pipeline(db, ctx, sources, settings)
     except Exception as exc:
         log.exception("run %d failed", run_id)
@@ -105,12 +110,19 @@ async def _pipeline(
     return report
 
 
-async def _start(db: AsyncSession, ctx: stages.RunContext) -> None:
-    run = await db.get(Run, ctx.run_id)
-    if run is None:
-        raise LookupError(f"run {ctx.run_id} does not exist")
-    run.status, run.started_at, run.heartbeat_at = "running", ctx.now, ctx.now
+async def _start(db: AsyncSession, ctx: stages.RunContext) -> bool:
+    """Claim the run: queued -> running in one atomic UPDATE. False when it is no longer queued."""
+    result = await db.execute(
+        update(Run)
+        .where(Run.id == ctx.run_id, Run.status == "queued")
+        .values(status="running", started_at=ctx.now, heartbeat_at=ctx.now)
+    )
     await db.commit()
+    if result.rowcount:
+        return True
+    if await db.get(Run, ctx.run_id) is None:
+        raise LookupError(f"run {ctx.run_id} does not exist")
+    return False
 
 
 def _report(ctx: stages.RunContext, status: str, error_summary: str | None) -> RunReport:

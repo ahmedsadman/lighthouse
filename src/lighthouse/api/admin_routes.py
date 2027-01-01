@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import case, delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse import clock, scheduling
@@ -14,6 +15,7 @@ router = APIRouter(prefix="/api/admin")
 
 ONLINE_WINDOW = timedelta(minutes=7)  # the UI extends the session every 60 s; writes land every ~5 min
 STATS_WINDOW = timedelta(days=30)
+RUN_ACTIVE = "A run is already queued or running"
 
 
 @router.get("/users")
@@ -158,10 +160,14 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_db), _: User = Dep
 async def run_now(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
     busy = await db.execute(select(Run.id).where(Run.status.in_(("queued", "running"))).limit(1))
     if busy.first() is not None:
-        raise HTTPException(status_code=409, detail="A run is already queued or running")
+        raise HTTPException(status_code=409, detail=RUN_ACTIVE)
     run = Run(trigger="manual", status="queued", queued_at=clock.utcnow())
     db.add(run)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:  # a worker queued a run since the check (`ux_runs_one_active`)
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=RUN_ACTIVE) from None
     return {"id": run.id}
 
 

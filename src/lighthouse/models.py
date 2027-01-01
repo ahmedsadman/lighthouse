@@ -221,6 +221,8 @@ class Run(Base):
     __table_args__ = (
         CheckConstraint(_in("trigger", ("scheduled", "manual")), name="ck_runs_trigger"),
         CheckConstraint(_in("status", ("queued", "running", "ok", "partial", "failed")), name="ck_runs_status"),
+        # At most one queued or running run: two workers overlapping during a deploy cannot both start one.
+        Index("ux_runs_one_active", text("(1)"), unique=True, sqlite_where=text("status IN ('queued', 'running')")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

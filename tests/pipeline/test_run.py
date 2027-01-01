@@ -597,6 +597,28 @@ async def test_unexpected_error_marks_run_failed(engine, session, fixed_now, use
     assert "kaput" in lines[0]["error_summary"]
 
 
+@pytest.mark.parametrize("status", ["running", "ok"])
+async def test_execute_run_leaves_a_run_claimed_elsewhere_untouched(engine, session, fixed_now, users, caplog, status):
+    caplog.set_level(logging.INFO)
+    t0 = fixed_now.now - timedelta(minutes=3)
+    run = Run(trigger="scheduled", status=status, started_at=t0, heartbeat_at=t0)
+    session.add(run)
+    await session.commit()
+    source, beat = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])]), Beat()
+    report = await execute_run(make_session_factory(engine), run.id, [source], FakeLLM(), settings(), beat)
+    assert report is None
+    await session.refresh(run)
+    assert (run.status, run.started_at, run.heartbeat_at, run.finished_at) == (status, t0, t0, None)
+    assert source.contexts == [] and beat.count == 0
+    assert f"run {run.id} already claimed" in caplog.text
+    assert not [r for r in caplog.records if r.name == "lighthouse.run"]  # no run_finished line
+
+
+async def test_execute_run_of_a_missing_run_raises(engine, fixed_now):
+    with pytest.raises(LookupError, match="run 99 does not exist"):
+        await execute_run(make_session_factory(engine), 99, [], FakeLLM(), settings(), Beat())
+
+
 async def test_logs_one_run_finished_line(engine, session, fixed_now, users, caplog):
     caplog.set_level(logging.INFO, logger="lighthouse.run")
     report = await run_once(

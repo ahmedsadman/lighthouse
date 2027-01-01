@@ -1,6 +1,8 @@
+import sqlite3
+from contextlib import closing
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from lighthouse.models import Job, Run, SearchTitle, Session, TitleChip, User
 
@@ -158,6 +160,29 @@ async def test_run_now_409_when_running(client, make_user, session, fixed_now):
     session.add(Run(trigger="scheduled", status="running", started_at=fixed_now.now))
     await session.commit()
     assert (await client.post("/api/admin/runs")).status_code == 409
+
+
+async def test_create_run_conflict_from_the_index_is_409(client, make_user, session, engine):
+    """A worker inserts a run between the busy check and the insert: the unique index turns it into a 409."""
+    await login(client, make_user)
+    fired = []
+
+    def worker_inserts_after_the_busy_check(conn, cursor, statement, parameters, context, executemany):
+        if not fired and statement.startswith("SELECT runs.id") and "runs.status IN" in statement:
+            fired.append(statement)
+            with closing(sqlite3.connect(engine.url.database)) as other:
+                other.execute("INSERT INTO runs (trigger, status) VALUES ('scheduled', 'queued')")
+                other.commit()
+
+    event.listen(engine.sync_engine, "after_cursor_execute", worker_inserts_after_the_busy_check)
+    try:
+        r = await client.post("/api/admin/runs")
+    finally:
+        event.remove(engine.sync_engine, "after_cursor_execute", worker_inserts_after_the_busy_check)
+    assert fired
+    assert r.status_code == 409 and r.json()["detail"] == "A run is already queued or running"
+    runs = (await session.execute(select(Run.trigger, Run.status))).all()
+    assert [tuple(x) for x in runs] == [("scheduled", "queued")]
 
 
 async def test_runs_list_and_detail(client, make_user, session, fixed_now):
