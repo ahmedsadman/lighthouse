@@ -1,103 +1,58 @@
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { ApiError, apiMessage, request } from "../api";
+import { ApiError, humanError, request } from "../api";
+import {
+  BoardStats,
+  Run,
+  RunBoards,
+  RunLlm,
+  SourceStats,
+  Stats,
+  TrendPoint,
+  compact,
+  costText,
+  funnelSteps,
+  num,
+  runHealth,
+  runProblems,
+  sourceName,
+  trendRuns,
+} from "../admin/runs";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Notice } from "../components/Notice";
-import { useLatestRequest, useMounted } from "../hooks";
-import { formatDay, formatStamp, hoursUntil } from "../time";
+import { useLatestRequest, useMedia, useMounted } from "../hooks";
+import { formatDay, formatDuration, formatStamp } from "../time";
 
-interface SourceStats {
-  fetched?: number;
-  new_or_changed?: number;
-  matched?: number;
-  errors?: number;
-  rate_limited?: number;
-  described?: number; // only sources that fetch descriptions on demand (Greenhouse)
-  describe_errors?: number;
-  seconds?: number;
-}
-interface RunBoards {
-  dataset?: string;
-  dataset_error?: string;
-  discovered?: number;
-}
-interface RunLlm {
-  calls: number;
-  tokens_reasoning: number;
-  tokens_cached: number;
-  providers: Record<string, number>;
-}
-interface RunDetails {
-  funnel?: Record<string, number>;
-  sources?: Record<string, SourceStats>;
-  boards?: RunBoards;
-  llm?: RunLlm;
-}
-export interface Run {
-  id: number;
-  trigger: string;
-  status: string;
-  queued_at: string;
-  started_at: string | null;
-  duration_seconds: number | null;
-  jobs_fetched: number | null;
-  jobs_classified: number | null;
-  tokens_in: number | null;
-  tokens_out: number | null;
-  cost_usd: number | null;
-  details: RunDetails | null;
-  error_summary: string | null;
-}
-interface Stats {
-  next_run_at: string | null;
-  interval_hours: number;
-  spend_30d_usd: number;
-  runs_30d: number;
-  jobs_stored: number;
-  boards?: BoardStats;
-}
-interface BoardStats {
-  active: number;
-  total: number;
-  by_origin: { dataset: number; manual: number; discovered: number };
-  dataset_checked_at: string | null;
-  dataset_changed_at: string | null;
-  dataset_stale: boolean;
-}
+export type { Run } from "../admin/runs";
 
 const POLL_MS = 10_000;
-const STATUS: Record<string, [string, string]> = {
-  ok: ["ok", "OK"],
-  partial: ["pend", "Partial"],
-  failed: ["bad", "Failed"],
-  running: ["run", "Running"],
-  queued: ["run", "Queued"],
-};
-const FUNNEL: [string, string][] = [
-  ["fetched", "fetched"],
-  ["unchanged", "unchanged, skipped"],
-  ["new_or_changed", "new / changed"],
-  ["title_match", "title match"],
-  ["retried", "retried"],
-  ["gate_passed", "passed keyword gate"],
-  ["classified", "classified"],
-  ["dup_reused", "dup reused"],
-  ["new_user_rows", "new rows for users"],
-];
+const PHONE = "(max-width: 719.98px)";
+const TRIGGER: Record<string, string> = { scheduled: "Scheduled", manual: "Manual" };
+const COLS = 9;
 
-const num = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("en-US"));
+type Labels = Record<string, string> | undefined;
 
-function compact(n: number | null): string {
-  if (n == null) return "—";
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}k`;
-  return String(n);
+function day(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+function clock(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+const trigger = (t: string) => TRIGGER[t] ?? t;
+const tokens = (r: Run) => (r.tokens_in == null && r.tokens_out == null ? "—" : `${compact(r.tokens_in)} / ${compact(r.tokens_out)}`);
+const finished = (r: Run) => r.status === "ok" || r.status === "partial" || r.status === "failed";
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={open ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"} />
+    </svg>
+  );
 }
 
-function duration(s: number | null | undefined): string {
-  if (s == null) return "—";
-  const t = Math.round(s);
-  return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s`;
-}
+/* ---------- run detail ---------- */
 
 function described(s: SourceStats): string {
   if (s.described == null) return "—";
@@ -118,106 +73,250 @@ function llmOutcome(l: RunLlm): string {
   return providers ? `${totals} · ${providers}` : totals;
 }
 
-function BoardsCard({ boards }: { boards: BoardStats | undefined }) {
-  const changed = boards?.dataset_changed_at ? `dataset changed ${formatDay(boards.dataset_changed_at)}` : "dataset not imported yet";
+function SourcesTable({ sources, labels }: { sources: [string, SourceStats][]; labels: Labels }) {
   return (
-    <div class="stat">
-      <div class="k">Company boards</div>
-      <div class="v">
-        {boards ? (
+    <table class="sources">
+      <caption class="caps">Sources</caption>
+      <thead>
+        <tr>
+          <th scope="col">Source</th>
+          <th scope="col" class="n">Fetched</th>
+          <th scope="col" class="n">New or changed</th>
+          <th scope="col" class="n">Matched</th>
+          <th scope="col" class="n">Errors</th>
+          <th scope="col" class="n" title="Boards still answering HTTP 429 after the retries">Rate-limited</th>
+          <th scope="col" class="n" title="Job descriptions fetched one by one for wanted new or changed listings">Described</th>
+          <th scope="col" class="n">Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {sources.map(([key, s]) => (
+          <tr key={key}>
+            <th scope="row">{sourceName(key, labels)}</th>
+            <td class="n">{num(s.fetched)}</td>
+            <td class="n">{num(s.new_or_changed)}</td>
+            <td class="n">{num(s.matched)}</td>
+            <td class={s.errors ? "n cell-bad" : "n"}>{s.errors ? num(s.errors) : "—"}</td>
+            <td class={s.rate_limited ? "n cell-warn" : "n"}>{s.rate_limited ? num(s.rate_limited) : "—"}</td>
+            <td class={s.describe_errors ? "n cell-warn" : "n"}>{described(s)}</td>
+            <td class="n">{formatDuration(s.seconds)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function SourcesList({ sources, labels }: { sources: [string, SourceStats][]; labels: Labels }) {
+  return (
+    <section class="src-list" aria-label="Sources">
+      <h3 class="caps">Sources</h3>
+      <ul>
+        {sources.map(([key, s]) => (
+          <li key={key}>
+            <b>{sourceName(key, labels)}</b>
+            <span class="num">
+              {num(s.fetched)} fetched · {num(s.new_or_changed)} new or changed · {num(s.matched)} matched · {formatDuration(s.seconds)}
+            </span>
+            {s.described != null && <span class="num">Described {described(s)}</span>}
+            {!!s.errors && (
+              <span class="src-bad num">
+                {num(s.errors)} fetch errors{s.rate_limited ? `, ${num(s.rate_limited)} rate-limited` : ""}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RunDetail({ run, labels, phone, id }: { run: Run; labels: Labels; phone: boolean; id: string }) {
+  const steps = funnelSteps(run.details?.funnel);
+  const sources = Object.entries(run.details?.sources ?? {});
+  const boards = run.details?.boards;
+  const llm = run.details?.llm;
+  if (!steps.length && !sources.length && !boards && !llm) {
+    return (
+      <div class="run-detail" id={id}>
+        <p class="muted">No details recorded for this run.</p>
+      </div>
+    );
+  }
+  return (
+    <div class="run-detail" id={id}>
+      {steps.length > 0 && (
+        <ol class="funnel" aria-label="Funnel">
+          {steps.map((s, i) => (
+            <li key={s.key}>
+              {i > 0 && (
+                <svg class="funnel-arr" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={phone ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6"} />
+                </svg>
+              )}
+              <b class="num">{num(s.value)}</b>
+              <span>{s.label}</span>
+              {s.side && <small class="num">{s.side}</small>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {(boards || llm) && (
+        <dl class="run-lines">
+          {boards && (
+            <div>
+              <dt class="caps">Company boards</dt>
+              <dd>{boardsOutcome(boards)}</dd>
+            </div>
+          )}
+          {llm && (
+            <div>
+              <dt class="caps">LLM</dt>
+              <dd class="num">{llmOutcome(llm)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {sources.length > 0 && (phone ? <SourcesList sources={sources} labels={labels} /> : <SourcesTable sources={sources} labels={labels} />)}
+    </div>
+  );
+}
+
+/* ---------- trend ---------- */
+
+function TrendBars({ label, points, value, format }: { label: string; points: TrendPoint[]; value: (p: TrendPoint) => number | null; format: (n: number) => string }) {
+  const values = points.map(value);
+  const known = values.filter((v): v is number => v != null);
+  if (known.length < 2) return null;
+  const max = Math.max(...known) || 1;
+  const W = 240;
+  const H = 44;
+  const gap = 3;
+  const bw = (W - gap * (points.length - 1)) / points.length;
+  const latest = values[values.length - 1];
+  const avg = known.reduce((a, b) => a + b, 0) / known.length;
+  const described = points.map((p, i) => `${p.when ? day(p.when) : `run ${p.id}`} ${values[i] == null ? "not recorded" : format(values[i]!)}`).join(", ");
+  return (
+    <figure class="trend">
+      <figcaption>
+        <span class="caps">{label}</span>
+        <span class="num">
+          last {latest == null ? "—" : format(latest)} · avg {format(avg)}
+        </span>
+      </figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label}, oldest to newest: ${described}`}>
+        <line class="trend-base" x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} />
+        {values.map((v, i) => {
+          if (v == null) return null;
+          const h = Math.max(1.5, (v / max) * (H - 2));
+          return (
+            <rect key={points[i].id} class={i === values.length - 1 ? "trend-bar last" : "trend-bar"} x={i * (bw + gap)} y={H - h} width={bw} height={h} rx="1.5">
+              <title>{`${points[i].when ? day(points[i].when!) : `Run ${points[i].id}`}: ${format(v)}`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+    </figure>
+  );
+}
+
+/* ---------- last run ---------- */
+
+function LastRun({ run, runs, labels }: { run: Run | undefined; runs: Run[]; labels: Labels }) {
+  if (!run) {
+    return (
+      <section class="health" aria-labelledby="last-run">
+        <h2 id="last-run" class="caps">
+          Last run
+        </h2>
+        <p class="muted">No finished runs yet.</p>
+      </section>
+    );
+  }
+  const h = runHealth(run);
+  const problems = runProblems(run, labels);
+  const points = trendRuns(runs);
+  return (
+    <section class="health" aria-labelledby="last-run">
+      <div class="health-main">
+        <h2 id="last-run" class="caps">
+          Last run
+        </h2>
+        <p class={`health-status tone-${h.tone}`}>
+          <span class={`st ${h.tone}`}>{h.label}</span>
+        </p>
+        <p class="health-when">
+          {run.started_at ? `Started ${formatStamp(run.started_at)}` : "Not started"} · {trigger(run.trigger)}
+        </p>
+        <dl class="health-facts">
+          <div>
+            <dt class="caps">Cost</dt>
+            <dd class="num">{costText(run.cost_usd)}</dd>
+          </div>
+          <div>
+            <dt class="caps">New for users</dt>
+            <dd class="num">{num(run.details?.funnel?.new_user_rows)}</dd>
+          </div>
+          <div>
+            <dt class="caps">Classified</dt>
+            <dd class="num">{num(run.jobs_classified)}</dd>
+          </div>
+          <div>
+            <dt class="caps">Duration</dt>
+            <dd class="num">{formatDuration(run.duration_seconds)}</dd>
+          </div>
+        </dl>
+        {problems.length > 0 && (
+          <ul class={`problems tone-${h.tone === "bad" ? "bad" : "warn"}`} aria-label="Problems in the last run">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {points.length >= 2 && (
+        <div class="health-trend">
+          <h3 class="caps">Last {points.length} runs</h3>
+          <TrendBars label="Cost per run" points={points} value={(p) => p.cost} format={costText} />
+          <TrendBars label="New for users" points={points} value={(p) => p.newJobs} format={(n) => num(Math.round(n))} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Totals({ stats }: { stats: Stats | null }) {
+  if (!stats) return null;
+  const b: BoardStats | undefined = stats.boards;
+  return (
+    <div class="run-totals">
+      <p class="num">
+        <span class="caps">Last 30 days</span> {costText(stats.spend_30d_usd)} over {num(stats.runs_30d)} run{stats.runs_30d === 1 ? "" : "s"} ·{" "}
+        {num(stats.jobs_stored)} jobs stored (kept up to 90 days)
+      </p>
+      <p class="num boards-stat">
+        <span class="caps">Company boards</span>{" "}
+        {b ? (
           <>
-            {num(boards.active)} active <small>{num(boards.by_origin.discovered)} discovered · {changed}</small>
+            {num(b.active)} active · {num(b.by_origin.discovered)} discovered ·{" "}
+            {b.dataset_changed_at ? `dataset changed ${formatDay(b.dataset_changed_at)}` : "dataset not imported yet"}
           </>
         ) : (
           "—"
         )}
-      </div>
-      {boards?.dataset_stale && (
-        <div class="note amber" role="note">
-          {boards.dataset_changed_at
-            ? "Dataset: no change in 90+ days, it may no longer be updated. Discovery keeps the list growing."
-            : "Dataset not imported yet; it is downloaded at the start of the next run."}
-        </div>
+      </p>
+      {b?.dataset_stale && (
+        <p class="stale-note" role="note">
+          {b.dataset_changed_at
+            ? "The boards dataset hasn't changed in 90+ days and may no longer be updated. Discovery keeps the list growing."
+            : "The boards dataset hasn't been imported yet; it is downloaded at the start of the next run."}
+        </p>
       )}
     </div>
   );
 }
 
-function RunDetail({ run }: { run: Run }) {
-  const funnel = run.details?.funnel;
-  const sources = Object.entries(run.details?.sources ?? {});
-  const boards = run.details?.boards;
-  const llm = run.details?.llm;
-  if (!funnel && sources.length === 0 && !boards && !llm) {
-    return (
-      <tr class="detail">
-        <td colSpan={9} class="muted">
-          No details recorded for this run.
-        </td>
-      </tr>
-    );
-  }
-  const stages = FUNNEL.filter(([k]) => funnel && funnel[k] != null);
-  return (
-    <tr class="detail">
-      <td colSpan={9}>
-        {boards && (
-          <p class="boards-line">
-            <b>Company boards:</b> {boardsOutcome(boards)}
-          </p>
-        )}
-        {llm && (
-          <p class="boards-line">
-            <b>LLM:</b> {llmOutcome(llm)}
-          </p>
-        )}
-        {stages.length > 0 && (
-          <div class="funnel">
-            {stages.map(([k, label], i) => (
-              <Fragment key={k}>
-                {i > 0 && <div class="arr">→</div>}
-                <div>
-                  <b>{num(funnel![k])}</b>
-                  <span>{label}</span>
-                </div>
-              </Fragment>
-            ))}
-          </div>
-        )}
-        {sources.length > 0 && (
-          <table class="mini">
-            <thead>
-              <tr>
-                <th>Source</th>
-                <th>Fetched</th>
-                <th>New/changed</th>
-                <th>Matched</th>
-                <th>Errors</th>
-                <th title="Boards still answering HTTP 429 after the retries">Rate-limited</th>
-                <th title="Job descriptions fetched one by one for wanted new or changed listings">Described</th>
-                <th>Time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map(([name, s]) => (
-                <tr key={name}>
-                  <td>{name}</td>
-                  <td class="mono">{num(s.fetched)}</td>
-                  <td class="mono">{num(s.new_or_changed)}</td>
-                  <td class="mono">{num(s.matched)}</td>
-                  <td class="mono">{s.errors ? num(s.errors) : "—"}</td>
-                  <td class="mono">{s.rate_limited ? num(s.rate_limited) : "—"}</td>
-                  <td class="mono">{described(s)}</td>
-                  <td class="mono">{duration(s.seconds)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </td>
-    </tr>
-  );
-}
+/* ---------- the tab ---------- */
 
 export function AdminRuns() {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -227,9 +326,11 @@ export function AdminRuns() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const latest = useLatestRequest();
   const alive = useMounted();
+  const phone = useMedia(PHONE);
 
   async function load(keepConflict = false) {
     const mine = latest.begin();
@@ -239,12 +340,14 @@ export function AdminRuns() {
       setRuns(r.value);
       if (!keepConflict) setConflict(false);
       setError(null);
-    } else setError("Couldn't load runs.");
+    } else setError(humanError(r.reason, "load the runs"));
     if (s.status === "fulfilled") setStats(s.value);
     setLoaded(true);
   }
 
   const busy = conflict || runs.some((r) => r.status === "queued" || r.status === "running");
+  const last = runs.find(finished);
+  const labels = stats?.source_labels;
 
   useEffect(() => {
     void load();
@@ -257,6 +360,7 @@ export function AdminRuns() {
   }, [busy]);
 
   async function runNow() {
+    setConfirming(false);
     setStarting(true);
     setActionError(null);
     let conflicted = false;
@@ -264,7 +368,7 @@ export function AdminRuns() {
       await request("POST", "/api/admin/runs");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) conflicted = true;
-      else setActionError(apiMessage(e, "Couldn't start a run."));
+      else setActionError(humanError(e, "start a run"));
     }
     if (conflicted && alive.current) setConflict(true);
     await load(conflicted);
@@ -279,105 +383,184 @@ export function AdminRuns() {
     });
   }
 
-  const hours = stats?.next_run_at ? hoursUntil(stats.next_run_at, Date.now(), 0) : null;
+  const next = stats?.next_run_at ? new Date(stats.next_run_at).getTime() - Date.now() : null;
+  const schedule = stats
+    ? [
+        next == null || Number.isNaN(next) ? null : next < 3600000 ? "Next run within the hour" : `Next run in ${Math.round(next / 3600000)} h (${formatStamp(stats.next_run_at!)})`,
+        `every ${stats.interval_hours} h`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
+  const toggleBtn = (r: Run, open: boolean) => (
+    <button
+      type="button"
+      class={phone ? "btn sm run-toggle" : "run-toggle icon-only"}
+      aria-expanded={open}
+      aria-controls={`run-${r.id}-detail`}
+      aria-label={phone ? undefined : `Details of run ${r.id}`}
+      onClick={() => toggle(r.id)}
+    >
+      {phone && (open ? "Hide details" : "Details")}
+      <ChevronIcon open={open} />
+    </button>
+  );
+
+  const summaryRow = (r: Run) => (r.error_summary && (r.status === "partial" || r.status === "failed") ? r.error_summary : null);
 
   return (
-    <div>
-      <div class="headrow">
-        <button class="btn primary" disabled={busy || starting} onClick={runNow}>
-          {busy ? "Run in progress" : "▶ Run now"}
+    <div class="runs">
+      <div class="runs-head">
+        <p class="schedule num">{schedule || (loaded ? "" : "Loading…")}</p>
+        <button type="button" class="btn" disabled={!loaded || busy || starting} onClick={() => setConfirming(true)}>
+          {busy ? (
+            <>
+              <span class="spinner" aria-hidden="true" />
+              Run in progress
+            </>
+          ) : (
+            "Run now"
+          )}
         </button>
       </div>
       {error && <Notice tone="red">{error}</Notice>}
       {actionError && (
         <Notice tone="red">
           {actionError}
-          <button class="btn sm ghost" style="margin-left:auto" onClick={() => setActionError(null)}>
+          <button type="button" class="linkbtn" style="margin-left:auto" onClick={() => setActionError(null)}>
             Dismiss
           </button>
         </Notice>
       )}
-      <div class="stats">
-        <div class="stat">
-          <div class="k">Next run</div>
-          <div class="v">{stats?.next_run_at && hours != null ? <>{hours}h <small>{formatStamp(stats.next_run_at)}</small></> : "—"}</div>
+
+      {!loaded ? (
+        <div class="skeleton" aria-hidden="true">
+          <span class="sk sk-h" />
+          <span class="sk" />
+          <span class="sk sk-short" />
         </div>
-        <div class="stat">
-          <div class="k">Interval</div>
-          <div class="v">{stats ? <>{stats.interval_hours}h <small>POLL_INTERVAL_HOURS</small></> : "—"}</div>
-        </div>
-        <div class="stat">
-          <div class="k">Spend · last 30 days</div>
-          <div class="v">{stats ? <>${stats.spend_30d_usd.toFixed(2)} <small>{stats.runs_30d} runs</small></> : "—"}</div>
-        </div>
-        <div class="stat">
-          <div class="k">Jobs stored</div>
-          <div class="v">{stats ? <>{num(stats.jobs_stored)} <small>≤ 90 days</small></> : "—"}</div>
-        </div>
-        <BoardsCard boards={stats?.boards} />
-      </div>
-      <div class="tcard">
-        <table>
-          <thead>
-            <tr>
-              <th>Started</th>
-              <th>Status</th>
-              <th>Duration</th>
-              <th>Fetched</th>
-              <th>Classified</th>
-              <th>New for users</th>
-              <th>Tokens</th>
-              <th>Cost</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {runs.length === 0 && loaded && !error && (
-              <tr>
-                <td colSpan={9} class="muted">
-                  No runs yet.
-                </td>
-              </tr>
-            )}
-            {runs.map((r) => {
-              const [cls, label] = STATUS[r.status] ?? ["", r.status];
-              const open = expanded.has(r.id);
-              const nur = r.details?.funnel?.new_user_rows;
-              return (
-                <Fragment key={r.id}>
+      ) : (
+        <>
+          <LastRun run={last} runs={runs} labels={labels} />
+          <Totals stats={stats} />
+
+          <h2 class="caps runs-title">Recent runs</h2>
+          {runs.length === 0 && !error ? (
+            <p class="muted">No runs yet.</p>
+          ) : phone ? (
+            <ul class="run-cards">
+              {runs.map((r) => {
+                const h = runHealth(r);
+                const open = expanded.has(r.id);
+                const summary = summaryRow(r);
+                return (
+                  <li key={r.id} class="run-card">
+                    <div class="rc-head">
+                      <span class="rc-when">
+                        {r.started_at ? `${day(r.started_at)}, ${clock(r.started_at)}` : "Queued"} <span class="muted">· {trigger(r.trigger)}</span>
+                      </span>
+                      <span class={`st ${h.tone}`}>{h.label}</span>
+                    </div>
+                    {summary && <p class="err">{summary}</p>}
+                    <dl class="rc-facts num">
+                      <div><dt>Cost</dt><dd>{costText(r.cost_usd)}</dd></div>
+                      <div><dt>New for users</dt><dd>{num(r.details?.funnel?.new_user_rows)}</dd></div>
+                      <div><dt>Classified</dt><dd>{num(r.jobs_classified)}</dd></div>
+                      <div><dt>Duration</dt><dd>{formatDuration(r.duration_seconds)}</dd></div>
+                      <div><dt>Fetched</dt><dd>{num(r.jobs_fetched)}</dd></div>
+                      <div><dt>Tokens in / out</dt><dd>{tokens(r)}</dd></div>
+                    </dl>
+                    {toggleBtn(r, open)}
+                    {open && <RunDetail run={r} labels={labels} phone id={`run-${r.id}-detail`} />}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div class="tcard">
+              <table class="runs-table">
+                <thead>
                   <tr>
-                    <td>
-                      {r.started_at ? formatStamp(r.started_at) : "Queued"} <span class="muted">· {r.trigger}</span>
-                    </td>
-                    <td>
-                      <span class={`st ${cls}`}>{label}</span>
-                    </td>
-                    <td class="mono">{duration(r.duration_seconds)}</td>
-                    <td class="mono">{num(r.jobs_fetched)}</td>
-                    <td class="mono">{num(r.jobs_classified)}</td>
-                    <td class="mono">{num(nur)}</td>
-                    <td class="mono">{r.tokens_in == null && r.tokens_out == null ? "—" : `${compact(r.tokens_in)} / ${compact(r.tokens_out)}`}</td>
-                    <td class="mono">{r.cost_usd == null ? "—" : `$${r.cost_usd.toFixed(3)}`}</td>
-                    <td>
-                      <button class="expander" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} run ${r.id}`} onClick={() => toggle(r.id)}>
-                        {open ? "▾" : "▸"}
-                      </button>
-                    </td>
+                    <th scope="col">Started</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="n">Duration</th>
+                    <th scope="col" class="n">Fetched</th>
+                    <th scope="col" class="n">Classified</th>
+                    <th scope="col" class="n">New for users</th>
+                    <th scope="col" class="n">Tokens in / out</th>
+                    <th scope="col" class="n">Cost</th>
+                    <th scope="col">
+                      <span class="vh">Details</span>
+                    </th>
                   </tr>
-                  {r.error_summary && (r.status === "partial" || r.status === "failed") && (
-                    <tr>
-                      <td colSpan={9} class="errrow">
-                        <span class="err">⚠ {r.error_summary}</span>
-                      </td>
-                    </tr>
-                  )}
-                  {open && <RunDetail run={r} />}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                </thead>
+                <tbody>
+                  {runs.map((r) => {
+                    const h = runHealth(r);
+                    const [word] = h.label.split(" · ");
+                    const open = expanded.has(r.id);
+                    const summary = summaryRow(r);
+                    return (
+                      <Fragment key={r.id}>
+                        <tr class={open ? "open" : undefined}>
+                          <td class="when">
+                            {r.started_at ? (
+                              <>
+                                <b>{day(r.started_at)}</b> <span class="num">{clock(r.started_at)}</span>
+                              </>
+                            ) : (
+                              <b>Queued</b>
+                            )}
+                            <span class="muted">{trigger(r.trigger)}</span>
+                          </td>
+                          <td>
+                            <span class={`st ${h.tone}`}>{word}</span>
+                            {h.errors > 0 && h.tone !== "busy" && <span class={`st-sub tone-${h.tone}`}>{num(h.errors)} fetch error{h.errors === 1 ? "" : "s"}</span>}
+                          </td>
+                          <td class="n">{formatDuration(r.duration_seconds)}</td>
+                          <td class="n">{num(r.jobs_fetched)}</td>
+                          <td class="n">{num(r.jobs_classified)}</td>
+                          <td class="n">{num(r.details?.funnel?.new_user_rows)}</td>
+                          <td class="n">{tokens(r)}</td>
+                          <td class="n">{costText(r.cost_usd)}</td>
+                          <td class="toggle-cell">{toggleBtn(r, open)}</td>
+                        </tr>
+                        {summary && (
+                          <tr class="summary-row">
+                            <td colSpan={COLS}>
+                              <span class="err">{summary}</span>
+                            </td>
+                          </tr>
+                        )}
+                        {open && (
+                          <tr class="detail">
+                            <td colSpan={COLS}>
+                              <RunDetail run={r} labels={labels} phone={false} id={`run-${r.id}-detail`} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {confirming && (
+        <ConfirmDialog title="Start a run now?" confirmLabel="Start run" onConfirm={() => void runNow()} onCancel={() => setConfirming(false)}>
+          <p>A run takes about 80–95 minutes and spends OpenRouter credit.</p>
+          {last && (
+            <p class="num">
+              The last run cost {costText(last.cost_usd)} and took {formatDuration(last.duration_seconds)}.
+            </p>
+          )}
+          {schedule && <p class="num">{schedule.replace(/^./, (c) => c.toUpperCase())}.</p>}
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

@@ -28,3 +28,15 @@ test("run status: nothing known or invalid dates", () => {
 test("run status: an overdue next run reads as under an hour", () => {
   expect(runStatus(h(-49), h(-1), NOW)).toEqual(["Updated 2d ago", "next in <1h"]);
 });
+
+test("durations read as hours and minutes", async () => {
+  const { formatDuration } = await import("./time");
+  expect(formatDuration(4740)).toBe("1h 19m");
+  expect(formatDuration(3600)).toBe("1h 0m");
+  expect(formatDuration(3599)).toBe("1h 0m");
+  expect(formatDuration(862)).toBe("14m");
+  expect(formatDuration(85)).toBe("1m");
+  expect(formatDuration(42)).toBe("42s");
+  expect(formatDuration(0.4)).toBe("0s");
+  expect(formatDuration(null)).toBe("—");
+});

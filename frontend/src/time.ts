@@ -50,3 +50,13 @@ export function runStatus(lastIso: string | null, nextIso: string | null, now = 
   const updated = now - new Date(lastIso).getTime() < 60000 ? "Updated just now" : `Updated ${relativeAgo(lastIso, now)}`;
   return next ? [updated, `next in ${next}`] : [updated];
 }
+
+/** "1h 19m", "14m" or "42s" (to the nearest unit); "—" when missing. */
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds == null || Number.isNaN(seconds)) return "—";
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.round(total / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
