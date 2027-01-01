@@ -625,7 +625,7 @@ async def test_error_while_claiming_leaves_the_run_untouched(engine, session, fi
     session.add(run)
     await session.commit()
 
-    async def locked(db, ctx):
+    async def locked(db, ctx, **kw):
         raise OperationalError("UPDATE runs", {}, sqlite3.OperationalError("database is locked"))
 
     monkeypatch.setattr(run_module, "_start", locked)
@@ -641,6 +641,17 @@ async def test_error_while_claiming_leaves_the_run_untouched(engine, session, fi
 async def test_execute_run_of_a_missing_run_raises(engine, fixed_now):
     with pytest.raises(LookupError, match="run 99 does not exist"):
         await execute_run(make_session_factory(engine), 99, [], FakeLLM(), settings(), Beat())
+
+
+async def test_execute_run_claims_the_run_with_its_token(engine, session, fixed_now, users):
+    run_id = await new_run(session)
+    report = await execute_run(
+        make_session_factory(engine), run_id, [], FakeLLM(), settings(), Beat(), claim_token="t1"
+    )
+    assert report is not None and report.status == "ok"
+    run = await session.get(Run, run_id)
+    await session.refresh(run)
+    assert (run.status, run.claimed_by) == ("ok", "t1")
 
 
 async def test_logs_one_run_finished_line(engine, session, fixed_now, users, caplog):

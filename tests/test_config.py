@@ -18,6 +18,13 @@ def test_defaults(monkeypatch):
     assert s.ats_dataset_url == "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
     assert s.ats_dataset_refresh_days == 30
     assert s.fetch_concurrency == 1
+    assert s.app_version == ""
+
+
+def test_app_version_comes_from_the_environment(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("APP_VERSION", "0123abc")
+    assert Settings(_env_file=None).app_version == "0123abc"
 
 
 def test_fetch_concurrency_must_be_positive(monkeypatch):

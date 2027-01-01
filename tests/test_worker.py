@@ -1,5 +1,7 @@
 import asyncio
+import logging
 import os
+import sqlite3
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -19,8 +21,8 @@ NOW = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
 INTERVAL = timedelta(hours=48)
 
 
-def state(queued=None, running=None, hb=None, last=None):
-    return SchedulerState(queued, running, hb, last)
+def state(queued=None, running=None, hb=None, last=None, restart=None):
+    return SchedulerState(queued, running, hb, last, restart)
 
 
 def test_first_boot_starts_scheduled():
@@ -134,7 +136,7 @@ async def test_tick_waits_when_another_worker_created_the_run(engine, settings, 
         db.add(Run(trigger="scheduled", status="running", started_at=fixed_now.now, heartbeat_at=fixed_now.now))
         await db.commit()
 
-    async def idle_and_due(db):
+    async def idle_and_due(db, app_version=""):
         return SchedulerState(None, None, None, None)
 
     monkeypatch.setattr(worker, "load_state", idle_and_due)
@@ -224,6 +226,100 @@ def test_stale_boundary_is_inclusive_of_fresh():
     assert decide(state(running=3, hb=NOW - limit - timedelta(seconds=1)), NOW, INTERVAL, limit) == ("recover", 3)
 
 
+# --- restart after a deploy (spec 5.2) ---
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "manual"])
+def test_decide_restarts_a_run_stopped_by_a_deploy(trigger):
+    assert decide(state(last=NOW, restart=trigger), NOW, INTERVAL) == ("start", None, trigger)
+
+
+def test_queued_and_running_take_precedence_over_restart():
+    fresh = state(running=3, hb=NOW - timedelta(minutes=1), last=NOW, restart="manual")
+    assert decide(fresh, NOW, INTERVAL) == ("wait",)
+    assert decide(state(queued=7, last=NOW, restart="scheduled"), NOW, INTERVAL) == ("start", 7, "manual")
+
+
+async def _add_runs(engine, *runs):
+    async with make_session_factory(engine)() as db:
+        db.add_all(runs)
+        await db.commit()
+
+
+def _stopped(trigger="scheduled", version="old", at=NOW - timedelta(hours=1)):
+    """A run the worker stopped (SIGTERM forwarded) an hour ago, recorded with the stopping worker's version."""
+    return Run(
+        trigger=trigger,
+        status="failed",
+        started_at=at,
+        finished_at=at,
+        error_summary="worker stopped during run (run process killed by signal 15)",
+        stopped_by_version=version,
+    )
+
+
+async def _runs(engine):
+    async with make_session_factory(engine)() as db:
+        return (await db.execute(select(Run).order_by(Run.id))).scalars().all()
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "manual"])
+async def test_deploy_restarts_a_stopped_run(engine, settings, fixed_now, runner, caplog, trigger):
+    caplog.set_level(logging.INFO, logger="lighthouse.worker")
+    await _add_runs(engine, _stopped(trigger))
+    async with make_session_factory(engine)() as db:
+        assert (await worker.load_state(db, "new")).restart_trigger == trigger
+    action = await _tick(settings.model_copy(update={"app_version": "new"}), engine, runner)
+    assert action == ("start", None, trigger)
+    old, new = await _runs(engine)
+    assert (new.trigger, new.status, new.stopped_by_version) == (trigger, "queued", None)
+    assert runner.calls == [new.id]
+    assert f"restarting run {old.id} stopped by release old" in caplog.text
+
+
+async def test_same_version_does_not_restart(engine, settings, fixed_now, runner):
+    await _add_runs(engine, _stopped(version="v1"))
+    async with make_session_factory(engine)() as db:
+        assert (await worker.load_state(db, "v1")).restart_trigger is None
+    assert await _tick(settings.model_copy(update={"app_version": "v1"}), engine, runner) == ("wait",)
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(("stopped_by", "current"), [("", "new"), ("old", "")])
+async def test_stopped_run_with_empty_version_is_not_restarted(
+    engine, settings, fixed_now, runner, stopped_by, current
+):
+    await _add_runs(engine, _stopped(version=stopped_by))
+    assert await _tick(settings.model_copy(update={"app_version": current}), engine, runner) == ("wait",)
+    assert runner.calls == []
+    assert len(await _runs(engine)) == 1
+
+
+async def test_restart_happens_once(engine, settings, fixed_now, runner):
+    await _add_runs(engine, _stopped())
+    settings = settings.model_copy(update={"app_version": "new"})
+    assert await _tick(settings, engine, runner) == ("start", None, "scheduled")
+    async with make_session_factory(engine)() as db:  # the restarted run finishes
+        restarted = (await db.execute(select(Run).where(Run.status == "queued"))).scalar_one()
+        restarted.status, restarted.started_at, restarted.finished_at = "ok", fixed_now.now, fixed_now.now
+        await db.commit()
+    fixed_now.advance(seconds=30)
+    assert await _tick(settings, engine, runner) == ("wait",)
+    assert len(await _runs(engine)) == 2
+
+
+async def test_only_the_latest_run_counts(engine, settings, fixed_now, runner):
+    await _add_runs(engine, _stopped(at=NOW - timedelta(hours=2)))
+    await _add_runs(engine, Run(trigger="manual", status="ok", started_at=NOW - timedelta(hours=1)))
+    assert await _tick(settings.model_copy(update={"app_version": "new"}), engine, runner) == ("wait",)
+    assert runner.calls == []
+
+
+async def test_a_crashed_run_is_not_restarted(engine, settings, fixed_now, runner):
+    await _add_runs(engine, _stopped(version=None))
+    assert await _tick(settings.model_copy(update={"app_version": "new"}), engine, runner) == ("wait",)
+
+
 async def test_run_forever_stops_and_survives_tick_error(engine, settings, monkeypatch):
     n = 0
     stop = asyncio.Event()
@@ -257,6 +353,21 @@ async def test_run_forever_runs_in_child_processes_by_default(engine, settings, 
     await asyncio.wait_for(worker.run_forever(settings, make_session_factory(engine), poll_seconds=0, stop=stop), 5)
     [(runner, passed_stop)] = seen
     assert isinstance(runner, worker.ChildProcessRunner) and passed_stop is stop
+    assert runner._version == ""
+
+
+async def test_run_forever_gives_the_child_runner_the_app_version(engine, settings, monkeypatch):
+    seen = []
+    stop = asyncio.Event()
+
+    async def fake_tick(settings, session_factory, runner, **kw):
+        seen.append(runner)
+        stop.set()
+
+    monkeypatch.setattr(worker, "tick", fake_tick)
+    settings = settings.model_copy(update={"app_version": "abc"})
+    await asyncio.wait_for(worker.run_forever(settings, make_session_factory(engine), poll_seconds=0, stop=stop), 5)
+    assert seen[0]._version == "abc"
 
 
 async def test_migration_pending_against_real_alembic(tmp_path, monkeypatch):
@@ -335,16 +446,20 @@ async def test_run_one_gives_llm_its_own_long_timeout_client(engine, child_env):
 
     seen = {}
 
-    async def fake_execute(session_factory, run_id, sources, llm, settings, heartbeat):
+    async def fake_execute(session_factory, run_id, sources, llm, settings, heartbeat, *, claim_token=None):
         seen.update(
-            run_id=run_id, timeout=llm._http.timeout, routing=llm._routing, sources=[type(s).__name__ for s in sources]
+            run_id=run_id,
+            claim_token=claim_token,
+            timeout=llm._http.timeout,
+            routing=llm._routing,
+            sources=[type(s).__name__ for s in sources],
         )
 
     child_env.setenv("OPENROUTER_REASONING", "Minimal")
     child_env.setenv("OPENROUTER_PROVIDER_SORT", "latency")
     child_env.setattr(run_module, "execute_run", fake_execute)
-    assert await worker.run_one(7) == 0
-    assert seen["run_id"] == 7
+    assert await worker.run_one(7, "tok") == 0
+    assert (seen["run_id"], seen["claim_token"]) == (7, "tok")
     assert seen["timeout"] == httpx.Timeout(120)
     assert seen["routing"] == {
         "provider": {"require_parameters": True, "sort": "latency"},
@@ -393,11 +508,12 @@ async def test_run_one_exits_zero_for_a_run_claimed_elsewhere(engine, child_env,
 
 
 class FakeProcess:
-    """Stands in for a spawned process. Exits on `start` (with `exitcode`), on `terminate` (-15) or on `kill` (-9)."""
+    """Stands in for a spawned process. Exits on `start` (with `exitcode`), on `terminate` (-15) or on `kill` (-9).
+    `on_start(args)`, if given, runs on `start` as the child's work (e.g. claiming the run with its token)."""
 
-    def __init__(self, target, args, daemon, exitcode, exits_on):
+    def __init__(self, target, args, daemon, exitcode, exits_on, on_start=None):
         self.target, self.args, self.daemon = target, args, daemon
-        self._code, self._exits_on = exitcode, exits_on
+        self._code, self._exits_on, self._on_start = exitcode, exits_on, on_start
         self.exitcode, self.pid, self.events = None, 4242, []
 
     def _event(self, name, exitcode):
@@ -406,6 +522,8 @@ class FakeProcess:
             self.exitcode = exitcode
 
     def start(self):
+        if self._on_start is not None:
+            self._on_start(self.args)
         self._event("start", self._code)
 
     def terminate(self):
@@ -425,18 +543,32 @@ class FakeProcess:
 
 
 class FakeContext:
-    def __init__(self, exitcode=0, exits_on="start"):
-        self.exitcode, self.exits_on, self.procs = exitcode, exits_on, []
+    def __init__(self, exitcode=0, exits_on="start", on_start=None):
+        self.exitcode, self.exits_on, self.on_start, self.procs = exitcode, exits_on, on_start, []
 
     def Process(self, target, args, name, daemon):
-        self.procs.append(FakeProcess(target, args, daemon, self.exitcode, self.exits_on))
+        self.procs.append(FakeProcess(target, args, daemon, self.exitcode, self.exits_on, self.on_start))
         return self.procs[-1]
 
 
-async def _run_child(engine, status, make_runner, stop=None, error_summary=None):
+def _child_writes(engine, status=None):
+    """An `on_start` that, like a run process, marks the run claimed with the token it was given (and, with
+    `status`, finishes it)."""
+
+    def write(args):
+        run_id, claim_token = args
+        with sqlite3.connect(engine.url.database) as conn:
+            conn.execute("UPDATE runs SET claimed_by = ? WHERE id = ?", (claim_token, run_id))
+            if status is not None:
+                conn.execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))
+
+    return write
+
+
+async def _run_child(engine, status, make_runner, stop=None, **row):
     sf = make_session_factory(engine)
     async with sf() as db:
-        run = Run(trigger="manual", status=status, error_summary=error_summary)
+        run = Run(trigger="manual", status=status, **row)
         db.add(run)
         await db.commit()
     await asyncio.wait_for(make_runner(sf)(run.id, stop or asyncio.Event()), 30)
@@ -454,8 +586,18 @@ async def test_child_exit_zero_leaves_the_run_status(engine, fixed_now, status):
     run = await _run_child(engine, status, _fake_runner(ctx))
     assert (run.status, run.error_summary, run.finished_at) == (status, None, None)
     [proc] = ctx.procs
-    assert proc.target is worker._run_in_child and proc.args == (run.id,) and proc.daemon
+    assert proc.target is worker._run_in_child and proc.daemon
+    run_id, token = proc.args
+    assert run_id == run.id and len(token) == 32 and int(token, 16) >= 0
     assert proc.events == ["start", "close"]
+
+
+async def test_each_run_attempt_gets_a_fresh_claim_token(engine, fixed_now):
+    ctx = FakeContext(exitcode=0)
+    await _run_child(engine, "ok", _fake_runner(ctx))
+    await _run_child(engine, "ok", _fake_runner(ctx))
+    first, second = (proc.args[1] for proc in ctx.procs)
+    assert first != second
 
 
 @pytest.mark.parametrize(
@@ -467,7 +609,8 @@ async def test_child_exit_zero_leaves_the_run_status(engine, fixed_now, status):
     ],
 )
 async def test_child_failure_marks_unfinished_run_failed(engine, fixed_now, exitcode, status, message):
-    run = await _run_child(engine, status, _fake_runner(FakeContext(exitcode=exitcode)))
+    ctx = FakeContext(exitcode=exitcode, on_start=_child_writes(engine))
+    run = await _run_child(engine, status, _fake_runner(ctx))
     assert (run.status, run.error_summary, run.finished_at) == ("failed", message, fixed_now.now)
 
 
@@ -478,17 +621,84 @@ async def test_child_failure_keeps_the_final_status_the_child_wrote(engine, fixe
 
 
 async def test_stop_forwards_sigterm_to_the_child(engine, fixed_now):
-    ctx = FakeContext(exits_on="terminate")
+    ctx = FakeContext(exits_on="terminate", on_start=_child_writes(engine))
     stop = asyncio.Event()
     asyncio.get_running_loop().call_later(0.05, stop.set)
     run = await _run_child(engine, "running", _fake_runner(ctx), stop=stop)
     assert ctx.procs[0].events == ["start", "terminate", "close"]
     assert run.status == "failed"
     assert run.error_summary == "worker stopped during run (run process killed by signal 15)"
+    assert run.stopped_by_version == ""  # a stop records the worker's version, empty without APP_VERSION
+
+
+async def test_stop_records_the_stopping_workers_version(engine, fixed_now):
+    ctx = FakeContext(exits_on="terminate", on_start=_child_writes(engine))
+    stop = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.05, stop.set)
+    run = await _run_child(engine, "running", _fake_runner(ctx, version="abc"), stop=stop)
+    assert (run.status, run.stopped_by_version) == ("failed", "abc")
+    assert run.error_summary.startswith("worker stopped during run")
+
+
+async def test_stop_after_the_child_finished_records_no_stop_version(engine, fixed_now):
+    ctx = FakeContext(exitcode=0, on_start=_child_writes(engine, status="ok"))
+    stop = asyncio.Event()
+    stop.set()
+    run = await _run_child(engine, "queued", _fake_runner(ctx, version="abc"), stop=stop)
+    assert (run.status, run.stopped_by_version, run.error_summary) == ("ok", None, None)
+
+
+async def test_crash_records_no_stop_version(engine, fixed_now):
+    ctx = FakeContext(exitcode=-9, on_start=_child_writes(engine))
+    run = await _run_child(engine, "running", _fake_runner(ctx, version="abc"))
+    assert (run.status, run.stopped_by_version) == ("failed", None)
+    assert run.error_summary == "run process killed by signal 9 (out of memory?)"
+
+
+@pytest.mark.parametrize("stop_set", [True, False])
+async def test_stopping_worker_does_not_fail_a_run_claimed_by_another(engine, fixed_now, stop_set):
+    """Deploy overlap: both workers picked up the same queued run and the other worker's run process claimed it;
+    this worker's run process never claimed it (stopped first, or it exited non-zero before claiming)."""
+    ctx = FakeContext(exitcode=1, exits_on="terminate" if stop_set else "start")
+    stop = asyncio.Event()
+    if stop_set:
+        stop.set()
+    run = await _run_child(engine, "running", _fake_runner(ctx, version="abc"), stop=stop, claimed_by="other")
+    assert (run.status, run.claimed_by, run.stopped_by_version) == ("running", "other", None)
+    assert (run.error_summary, run.finished_at) == (None, None)
+
+
+async def test_stopping_worker_fails_its_own_claimed_run(engine, fixed_now):
+    ctx = FakeContext(exits_on="terminate", on_start=_child_writes(engine))
+    stop = asyncio.Event()
+    stop.set()
+    run = await _run_child(engine, "running", _fake_runner(ctx, version="abc"), stop=stop)
+    assert run.claimed_by == ctx.procs[0].args[1]
+    assert (run.status, run.stopped_by_version) == ("failed", "abc")
+    assert run.error_summary.startswith("worker stopped during run")
+
+
+async def test_stop_before_claim_fails_the_queued_run_with_version(engine, fixed_now):
+    """Stopped before its run process claimed the run: the run is failed as stopped, so the new release restarts it."""
+    ctx = FakeContext(exits_on="terminate")
+    stop = asyncio.Event()
+    stop.set()
+    run = await _run_child(engine, "queued", _fake_runner(ctx, version="abc"), stop=stop)
+    assert (run.status, run.stopped_by_version, run.claimed_by) == ("failed", "abc", None)
+    assert run.error_summary.startswith("worker stopped during run")
+
+
+async def test_fail_unless_finished_without_a_token_fails_any_active_run(engine, fixed_now):
+    sf = make_session_factory(engine)
+    await _add_runs(engine, Run(trigger="manual", status="running", claimed_by="other"))
+    [run] = await _runs(engine)
+    await worker._fail_unless_finished(sf, run.id, "gone")
+    [run] = await _runs(engine)
+    assert (run.status, run.error_summary, run.stopped_by_version) == ("failed", "gone", None)
 
 
 async def test_stop_kills_a_child_that_ignores_sigterm(engine, fixed_now):
-    ctx = FakeContext(exits_on="never")
+    ctx = FakeContext(exits_on="never", on_start=_child_writes(engine))
     stop = asyncio.Event()
     stop.set()
     run = await _run_child(engine, "running", _fake_runner(ctx, stop_grace=0.05), stop=stop)
@@ -496,7 +706,7 @@ async def test_stop_kills_a_child_that_ignores_sigterm(engine, fixed_now):
     assert run.error_summary == "worker stopped during run (run process killed by signal 9)"
 
 
-def _exit_with_code_3(run_id):
+def _exit_with_code_3(run_id, claim_token):
     """Fake run process target: no settings, no network."""
     raise SystemExit(3)
 
@@ -504,7 +714,7 @@ def _exit_with_code_3(run_id):
 async def test_real_child_process_exit_code_marks_the_run_failed(engine, fixed_now):
     run = await _run_child(
         engine,
-        "running",
+        "queued",
         lambda sf: worker.ChildProcessRunner(sf, target=_exit_with_code_3, poll_seconds=0.05),
     )
     assert (run.status, run.error_summary) == ("failed", "run process exited with code 3")
