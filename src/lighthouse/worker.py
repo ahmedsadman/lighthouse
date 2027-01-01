@@ -133,8 +133,10 @@ async def _create_run(
         db.add(run)
         try:
             await db.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
             await db.rollback()
+            if "ux_runs_one_active" not in str(exc.orig):
+                raise
             log.info("another run is active; not creating a %s run", trigger)
             return None
         return run.id

@@ -142,6 +142,7 @@ def test_migration_matches_models(tmp_path):
         assert name in idx
     assert "COALESCE(posted_at, first_seen_at)" in idx["ix_jobs_age"]
     assert "WHERE cls_status = 'pending'" in idx["ix_jobs_pending"]
+    assert "WHERE status IN ('queued', 'running')" in idx["ux_runs_one_active"]
 
 
 def test_lookup_indexes_declared():

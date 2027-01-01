@@ -1,12 +1,14 @@
 import dataclasses
 import json
 import logging
+import sqlite3
 import zlib
 from datetime import timedelta
 
 import pytest
 import respx
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from lighthouse.config import Settings
 from lighthouse.db import make_session_factory
@@ -23,6 +25,7 @@ from lighthouse.models import (
     User,
     UserJob,
 )
+from lighthouse.pipeline import run as run_module
 from lighthouse.pipeline import run_stages
 from lighthouse.pipeline.llm import (
     Classification,
@@ -185,7 +188,7 @@ class Beat:
         self.count += 1
 
 
-async def run_once(engine, session, sources, llm, beat=None, cfg=None) -> RunReport:
+async def run_once(engine, session, sources, llm, beat=None, cfg=None) -> RunReport | None:
     run_id = await new_run(session)
     return await execute_run(make_session_factory(engine), run_id, sources, llm, cfg or settings(), beat or Beat())
 
@@ -611,6 +614,27 @@ async def test_execute_run_leaves_a_run_claimed_elsewhere_untouched(engine, sess
     assert (run.status, run.started_at, run.heartbeat_at, run.finished_at) == (status, t0, t0, None)
     assert source.contexts == [] and beat.count == 0
     assert f"run {run.id} already claimed" in caplog.text
+    assert not [r for r in caplog.records if r.name == "lighthouse.run"]  # no run_finished line
+
+
+async def test_error_while_claiming_leaves_the_run_untouched(engine, session, fixed_now, users, caplog, monkeypatch):
+    """The claim fails (e.g. the database stays locked by the worker that won it): the row is not this run's to fail."""
+    caplog.set_level(logging.INFO)
+    t0 = fixed_now.now - timedelta(minutes=3)
+    run = Run(trigger="scheduled", status="running", started_at=t0, heartbeat_at=t0)
+    session.add(run)
+    await session.commit()
+
+    async def locked(db, ctx):
+        raise OperationalError("UPDATE runs", {}, sqlite3.OperationalError("database is locked"))
+
+    monkeypatch.setattr(run_module, "_start", locked)
+    source = FakeSource("greenhouse", [FetchBatch("greenhouse", [BERLIN])])
+    with pytest.raises(OperationalError, match="database is locked"):
+        await execute_run(make_session_factory(engine), run.id, [source], FakeLLM(), settings(), Beat())
+    await session.refresh(run)
+    assert (run.status, run.started_at, run.heartbeat_at, run.finished_at) == ("running", t0, t0, None)
+    assert run.error_summary is None and source.contexts == []
     assert not [r for r in caplog.records if r.name == "lighthouse.run"]  # no run_finished line
 
 
