@@ -28,6 +28,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "respx>=0.23.1",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
@@ -38,3 +39,10 @@ filterwarnings = [
     "ignore:.*expression-based index.*",
     "ignore:Skipped unsupported reflection of expression-based index",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
