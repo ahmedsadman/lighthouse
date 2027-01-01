@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def utcnow() -> datetime:
     """The only source of "now" in application code (tz-aware UTC)."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

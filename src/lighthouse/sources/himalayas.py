@@ -1,7 +1,7 @@
 import asyncio
 import logging
-from urllib.parse import urlencode
 from collections.abc import AsyncIterator
+from urllib.parse import urlencode
 
 from lighthouse.matching.normalize import chip_key
 from lighthouse.sources.base import FetchBatch, FetchContext, RawJob, epoch_seconds, html_to_text, str_or_none

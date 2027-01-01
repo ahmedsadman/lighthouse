@@ -1,19 +1,68 @@
 """Editable vocabularies for title matching (spec section 9)."""
 
-SENIORITY: frozenset[str] = frozenset({
-    "junior", "jr", "senior", "sr", "lead", "staff", "principal", "intern",
-    "i", "ii", "iii", "iv", "1", "2", "3", "4", "5",
-})
+SENIORITY: frozenset[str] = frozenset(
+    {
+        "junior",
+        "jr",
+        "senior",
+        "sr",
+        "lead",
+        "staff",
+        "principal",
+        "intern",
+        "i",
+        "ii",
+        "iii",
+        "iv",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+    }
+)
 
 FILLER_WORDS: frozenset[str] = frozenset({"development", "application", "applications"})
 
-GENERIC_WORDS: frozenset[str] = frozenset({
-    "engineer", "developer", "manager", "analyst", "specialist", "assistant", "consultant",
-    "lead", "officer", "coordinator", "director", "administrator", "architect", "associate",
-    "designer", "technician", "representative", "executive", "supervisor", "scientist",
-    "programmer", "agent", "advisor", "operator", "clerk", "planner", "producer", "strategist",
-    "researcher", "owner", "head", "intern", "engineering", "technical", "support",
-})
+GENERIC_WORDS: frozenset[str] = frozenset(
+    {
+        "engineer",
+        "developer",
+        "manager",
+        "analyst",
+        "specialist",
+        "assistant",
+        "consultant",
+        "lead",
+        "officer",
+        "coordinator",
+        "director",
+        "administrator",
+        "architect",
+        "associate",
+        "designer",
+        "technician",
+        "representative",
+        "executive",
+        "supervisor",
+        "scientist",
+        "programmer",
+        "agent",
+        "advisor",
+        "operator",
+        "clerk",
+        "planner",
+        "producer",
+        "strategist",
+        "researcher",
+        "owner",
+        "head",
+        "intern",
+        "engineering",
+        "technical",
+        "support",
+    }
+)
 
 # Each group is a set of phrases that mean the same role. Edit freely.
 BUILTIN_SYNONYMS: list[frozenset[str]] = [

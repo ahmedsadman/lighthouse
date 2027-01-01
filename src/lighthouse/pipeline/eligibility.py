@@ -83,7 +83,7 @@ def _timezone_label(job: ClassifiedJob, user: UserProfile, at: datetime) -> str:
 
 
 def _unspecified_label(job: ClassifiedJob, user: UserProfile) -> str | None:
-    """"unspecified", or None when the stated locations name countries and none of them is the residence or a
+    """ "unspecified", or None when the stated locations name countries and none of them is the residence or a
     target (spec 6). Unknown residence: cannot exclude."""
     residence = geo.norm_country(user.residence_country)
     named = {c for loc in job.locations if geo.is_country(c := geo.norm_country(loc.get("country")))}
@@ -137,16 +137,8 @@ def _location_matches(job: ClassifiedJob, user: UserProfile) -> bool:
 
 
 def _relocation_eligible(job: ClassifiedJob, user: UserProfile) -> bool:
-    supported = (
-        job.relocation_support is True
-        or job.visa_sponsorship == "yes"
-        or ARBEITNOW_VISA_TAG in job.source_tags
-    )
-    return (
-        supported
-        and _location_matches(job, user)
-        and authorized(user, job.work_auth_requirements)
-    )
+    supported = job.relocation_support is True or job.visa_sponsorship == "yes" or ARBEITNOW_VISA_TAG in job.source_tags
+    return supported and _location_matches(job, user) and authorized(user, job.work_auth_requirements)
 
 
 def evaluate(job: ClassifiedJob, user: UserProfile, at: datetime) -> Eligibility | None:
@@ -270,8 +262,9 @@ class LocationFacts:
     description: str = ""  # folded description, for target city mentions
 
 
-def location_facts(title: str | None, location_raw: str | None, description: str | Callable[[], str] | None,
-                   looks_remote: bool) -> LocationFacts:
+def location_facts(
+    title: str | None, location_raw: str | None, description: str | Callable[[], str] | None, looks_remote: bool
+) -> LocationFacts:
     """Facts for `location_keep`. Only remote-looking jobs need the worldwide/region/offset facts, so only they
     have their title scanned for them. The description is scanned once, and only when the location is known
     (an unknown one is kept anyway): for countries and major cities it names, and for a remote job, for
@@ -299,8 +292,9 @@ def location_facts(title: str | None, location_raw: str | None, description: str
                     if _REMOTE_WORD.search(sentence):
                         regions |= _regions_in(sentence)
                         offset = offset or _UTC_OFFSET.search(sentence) is not None
-    return LocationFacts(countries, looks_remote, worldwide, frozenset(regions), offset, bool(named), location,
-                         mentioned, folded)
+    return LocationFacts(
+        countries, looks_remote, worldwide, frozenset(regions), offset, bool(named), location, mentioned, folded
+    )
 
 
 def _target_city_named(location: str, user: UserProfile) -> bool:

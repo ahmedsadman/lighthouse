@@ -56,8 +56,13 @@ async def record_board_result(db: AsyncSession, batch: FetchBatch, now: datetime
     if batch.status not in (404, 410):
         # Transient (5xx, 429, timeout, bad shape): uncertain evidence; neither count nor reset. Rate limits are
         # summarised per source by the pipeline, so they are only logged per board at debug level.
-        log.log(logging.DEBUG if batch.status == 429 else logging.WARNING,
-                "board %s transient failure (status=%s, error=%s)", board.id, batch.status, batch.error)
+        log.log(
+            logging.DEBUG if batch.status == 429 else logging.WARNING,
+            "board %s transient failure (status=%s, error=%s)",
+            board.id,
+            batch.status,
+            batch.error,
+        )
         return
     board.consecutive_failures += 1
     if board.active and board.consecutive_failures >= deactivate_after:

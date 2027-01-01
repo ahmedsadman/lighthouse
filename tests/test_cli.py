@@ -1,4 +1,3 @@
-import asyncio
 
 from sqlalchemy import select
 
@@ -11,8 +10,6 @@ from lighthouse.models import User
 async def _users(engine):
     async with make_session_factory(engine)() as s:
         return list((await s.execute(select(User))).scalars())
-
-
 
 
 async def test_cli_create_admin_is_approved_admin(engine):

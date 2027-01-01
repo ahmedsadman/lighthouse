@@ -89,7 +89,12 @@ async def test_duplicate_ids_keep_the_first():
 async def test_non_200_is_an_incomplete_batch_with_the_status(status):
     batch = await stream("greenhouse", b"<html>error</html>", status=status)
     assert (batch.complete, batch.status, batch.error, batch.jobs, batch.board_id) == (
-        False, status, f"HTTP {status}", [], 7)
+        False,
+        status,
+        f"HTTP {status}",
+        [],
+        7,
+    )
 
 
 @pytest.mark.parametrize("body", [b"<html>nope", b"", b'{"jobs": [', b'{"jobs": []} trailing'])

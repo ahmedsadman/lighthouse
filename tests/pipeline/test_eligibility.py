@@ -5,9 +5,9 @@ import pytest
 from lighthouse.pipeline.eligibility import (
     ClassifiedJob,
     Eligibility,
+    LocationFacts,
     UserProfile,
     authorized,
-    LocationFacts,
     evaluate,
     location_facts,
     location_keep,
@@ -117,9 +117,7 @@ def test_arbeitnow_tag_counts_as_sponsorship():
 
 
 def test_remote_in_target_country_with_sponsorship_is_relocation():
-    j = remote_job(
-        "countries", ["DE"], locations=[{"city": None, "country": "DE"}], visa_sponsorship="yes"
-    )
+    j = remote_job("countries", ["DE"], locations=[{"city": None, "country": "DE"}], visa_sponsorship="yes")
     assert evaluate(j, U, AT) == Eligibility("relocation", None)
 
 
@@ -234,32 +232,38 @@ US_ONLY = UserProfile(21, "BD", None, frozenset({"BD"}), (("US", None),))
 GB_ONLY = UserProfile(22, "BD", None, frozenset({"BD"}), (("GB", None),))
 
 
-@pytest.mark.parametrize("user, location", [
-    (DE_ONLY, "Berlin"),
-    (DE_ONLY, "München"),
-    (DE_ONLY, "Hamburg, DE"),
-    (US_ONLY, "San Francisco, CA"),
-    (US_ONLY, "New York, US"),
-    (US_ONLY, "Austin, TX, USA"),
-    (US_ONLY, "Seattle, U.S."),
-    (US_ONLY, "Newark, New Jersey"),
-    (US_ONLY, "Atlanta, Georgia"),
-    (US_ONLY, "Santa Fe, New Mexico"),
-    (GB_ONLY, "London"),
-    (GB_ONLY, "Manchester, UK"),
-    (GB_ONLY, "Edinburgh, U.K."),
-])
+@pytest.mark.parametrize(
+    "user, location",
+    [
+        (DE_ONLY, "Berlin"),
+        (DE_ONLY, "München"),
+        (DE_ONLY, "Hamburg, DE"),
+        (US_ONLY, "San Francisco, CA"),
+        (US_ONLY, "New York, US"),
+        (US_ONLY, "Austin, TX, USA"),
+        (US_ONLY, "Seattle, U.S."),
+        (US_ONLY, "Newark, New Jersey"),
+        (US_ONLY, "Atlanta, Georgia"),
+        (US_ONLY, "Santa Fe, New Mexico"),
+        (GB_ONLY, "London"),
+        (GB_ONLY, "Manchester, UK"),
+        (GB_ONLY, "Edinburgh, U.K."),
+    ],
+)
 def test_prefilter_keeps_city_only_and_target_country_locations(user, location):
     assert location_prefilter(location, False, user)
 
 
-@pytest.mark.parametrize("user, location", [
-    (DE_ONLY, "Paris, France"),
-    (DE_ONLY, "Toronto, Canada"),
-    (US_ONLY, "London, UK"),
-    (US_ONLY, "Sydney, New South Wales, Australia"),
-    (GB_ONLY, "Madrid, Spain"),
-])
+@pytest.mark.parametrize(
+    "user, location",
+    [
+        (DE_ONLY, "Paris, France"),
+        (DE_ONLY, "Toronto, Canada"),
+        (US_ONLY, "London, UK"),
+        (US_ONLY, "Sydney, New South Wales, Australia"),
+        (GB_ONLY, "Madrid, Spain"),
+    ],
+)
 def test_prefilter_rejects_only_named_non_target_countries(user, location):
     assert not location_prefilter(location, False, user)
 
@@ -291,33 +295,41 @@ def test_remote_in_target_country_scope_counts_as_job_location():
 
 
 def test_remote_scope_countries_ignored_when_not_remote():
-    j = job(work_mode="onsite", remote_scope_type="countries", remote_scope_values=["DE"], locations=[],
-            visa_sponsorship="yes")
+    j = job(
+        work_mode="onsite",
+        remote_scope_type="countries",
+        remote_scope_values=["DE"],
+        locations=[],
+        visa_sponsorship="yes",
+    )
     assert evaluate(j, U, AT) is None
 
 
-@pytest.mark.parametrize("target, job_city", [
-    ("Frankfurt", "Frankfurt am Main"),
-    ("Frankfurt am Main", "Frankfurt"),
-    ("Munich", "München"),
-    ("München", "Munich"),
-    ("Cologne", "Köln"),
-    ("Vienna", "Wien"),
-    ("Zurich", "Zürich"),
-    ("Lisbon", "Lisboa"),
-    ("Prague", "Praha"),
-    ("Warsaw", "Warszawa"),
-    ("Rome", "Roma"),
-    ("Milan", "Milano"),
-    ("Florence", "Firenze"),
-    ("The Hague", "Den Haag"),
-    ("Brussels", "Bruxelles"),
-    ("Brussels", "Brussel"),
-    ("Gothenburg", "Göteborg"),
-    ("Copenhagen", "København"),
-    ("Naples", "Napoli"),
-    ("Geneva", "Genève"),
-])
+@pytest.mark.parametrize(
+    "target, job_city",
+    [
+        ("Frankfurt", "Frankfurt am Main"),
+        ("Frankfurt am Main", "Frankfurt"),
+        ("Munich", "München"),
+        ("München", "Munich"),
+        ("Cologne", "Köln"),
+        ("Vienna", "Wien"),
+        ("Zurich", "Zürich"),
+        ("Lisbon", "Lisboa"),
+        ("Prague", "Praha"),
+        ("Warsaw", "Warszawa"),
+        ("Rome", "Roma"),
+        ("Milan", "Milano"),
+        ("Florence", "Firenze"),
+        ("The Hague", "Den Haag"),
+        ("Brussels", "Bruxelles"),
+        ("Brussels", "Brussel"),
+        ("Gothenburg", "Göteborg"),
+        ("Copenhagen", "København"),
+        ("Naples", "Napoli"),
+        ("Geneva", "Genève"),
+    ],
+)
 def test_relocation_city_matching_is_loose(target, job_city):
     u = UserProfile(30, "BD", None, frozenset(), (("DE", target),))
     j = job(locations=[{"city": job_city, "country": "DE"}], relocation_support=True)
@@ -345,64 +357,76 @@ def test_facts_countries_from_location():
     assert facts(location=None).countries == frozenset()
 
 
-@pytest.mark.parametrize("title, location", [
-    ("Backend Engineer", "Worldwide"),
-    ("Backend Engineer", "Remote - Anywhere"),
-    ("Backend Engineer (Global)", "Remote"),
-    ("Backend Engineer", "Remote, globally"),
-    ("International Sales Engineer", "Remote"),
-    ("Backend Engineer", "Any location"),
-])
+@pytest.mark.parametrize(
+    "title, location",
+    [
+        ("Backend Engineer", "Worldwide"),
+        ("Backend Engineer", "Remote - Anywhere"),
+        ("Backend Engineer (Global)", "Remote"),
+        ("Backend Engineer", "Remote, globally"),
+        ("International Sales Engineer", "Remote"),
+        ("Backend Engineer", "Any location"),
+    ],
+)
 def test_facts_worldwide_words_in_title_or_location(title, location):
     assert facts(title, location).worldwide
 
 
-@pytest.mark.parametrize("description", [
-    "You can work from anywhere.",
-    "Live anywhere in the world.",
-    "This position is remote worldwide.",
-    "The role is Remote-Globally.",
-    "We hire remote anywhere.",
-    "It is a worldwide remote role.",
-    "A globally remote team.",
-    "We are a fully-distributed company.",
-    "This job is location independent.",
-    "Hiring regardless of your location.",
-    "Hiring regardless of location.",
-    "Apply from any country.",
-    "Work from any location.",
-    "Work in any time zone.",
-    "Join from any timezone.",
-])
+@pytest.mark.parametrize(
+    "description",
+    [
+        "You can work from anywhere.",
+        "Live anywhere in the world.",
+        "This position is remote worldwide.",
+        "The role is Remote-Globally.",
+        "We hire remote anywhere.",
+        "It is a worldwide remote role.",
+        "A globally remote team.",
+        "We are a fully-distributed company.",
+        "This job is location independent.",
+        "Hiring regardless of your location.",
+        "Hiring regardless of location.",
+        "Apply from any country.",
+        "Work from any location.",
+        "Work in any time zone.",
+        "Join from any timezone.",
+    ],
+)
 def test_facts_worldwide_phrases_in_description(description):
     assert facts(description=description).worldwide
 
 
-@pytest.mark.parametrize("description", [
-    "Our company is distributed by intention. We hire the best engineers we can find wherever they are.",
-    "Work wherever you are.",
-    "Work wherever you live.",
-    "Wherever you're based, you are welcome.",
-    "Wherever you’re based, you are welcome.",
-    "Work from wherever suits you.",
-    "We hire anywhere.",
-    "We hire from anywhere.",
-    "This is a remote role. We hire globally and work across multiple countries and time zones.",
-    "We are hiring globally.",
-    "We hire worldwide.",
-    "We're hiring internationally for this role.",
-])
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Our company is distributed by intention. We hire the best engineers we can find wherever they are.",
+        "Work wherever you are.",
+        "Work wherever you live.",
+        "Wherever you're based, you are welcome.",
+        "Wherever you’re based, you are welcome.",
+        "Work from wherever suits you.",
+        "We hire anywhere.",
+        "We hire from anywhere.",
+        "This is a remote role. We hire globally and work across multiple countries and time zones.",
+        "We are hiring globally.",
+        "We hire worldwide.",
+        "We're hiring internationally for this role.",
+    ],
+)
 def test_facts_more_worldwide_phrases(description):
     assert facts(location="Ireland", description=description).worldwide
 
 
-@pytest.mark.parametrize("description", [
-    "We are a globally distributed team. This role is remote.",
-    "We are a global leader in payments. This role is remote.",
-    "This role is 100% remote.",
-    "This role is fully remote.",
-    "International customers love us; the role is remote.",
-])
+@pytest.mark.parametrize(
+    "description",
+    [
+        "We are a globally distributed team. This role is remote.",
+        "We are a global leader in payments. This role is remote.",
+        "This role is 100% remote.",
+        "This role is fully remote.",
+        "International customers love us; the role is remote.",
+    ],
+)
 def test_facts_not_worldwide(description):
     assert not facts(description=description).worldwide
 
@@ -413,8 +437,11 @@ def test_facts_description_scope_ignored_for_onsite_jobs():
 
 
 def test_facts_mentioned_countries_and_major_cities():
-    f = facts(location="San Francisco", description="We work in person in San Francisco, New York, and London.",
-              looks_remote=False)
+    f = facts(
+        location="San Francisco",
+        description="We work in person in San Francisco, New York, and London.",
+        looks_remote=False,
+    )
     assert "US" in f.countries and f.mentioned == {"US", "GB"}
     assert facts(location="Paris, France", description="Teams in Germany.").mentioned == {"DE"}
     assert facts(location="Paris, France", description="Our office is near Reading.").mentioned == set()
@@ -425,27 +452,30 @@ def test_facts_description_not_scanned_when_location_unknown():
     assert f.mentioned == frozenset() and not f.worldwide  # unknown location is kept anyway
 
 
-@pytest.mark.parametrize("text, regions", [
-    ("Remote (EMEA)", {"emea"}),
-    ("Remote - Europe", {"europe"}),
-    ("Remote, EU", {"eu"}),
-    ("Remote EEA / Schengen", {"eea", "schengen"}),
-    ("Remote - LATAM", {"latin_america"}),
-    ("Remote - Latin America", {"latin_america"}),
-    ("Remote - South America", {"latin_america"}),
-    ("Remote - APAC", {"apac"}),
-    ("Remote - Asia-Pacific", {"apac"}),
-    ("Remote - Asia Pacific", {"apac"}),
-    ("Remote - Asia", {"asia"}),
-    ("Remote - MENA", {"middle_east"}),
-    ("Remote - Middle East", {"middle_east"}),
-    ("Remote - Africa", {"africa"}),
-    ("Remote - ANZ", {"oceania"}),
-    ("Remote - Oceania", {"oceania"}),
-    ("Remote - North America", {"north_america"}),
-    ("Remote - Americas", {"americas"}),
-    ("Remote - US", set()),
-])
+@pytest.mark.parametrize(
+    "text, regions",
+    [
+        ("Remote (EMEA)", {"emea"}),
+        ("Remote - Europe", {"europe"}),
+        ("Remote, EU", {"eu"}),
+        ("Remote EEA / Schengen", {"eea", "schengen"}),
+        ("Remote - LATAM", {"latin_america"}),
+        ("Remote - Latin America", {"latin_america"}),
+        ("Remote - South America", {"latin_america"}),
+        ("Remote - APAC", {"apac"}),
+        ("Remote - Asia-Pacific", {"apac"}),
+        ("Remote - Asia Pacific", {"apac"}),
+        ("Remote - Asia", {"asia"}),
+        ("Remote - MENA", {"middle_east"}),
+        ("Remote - Middle East", {"middle_east"}),
+        ("Remote - Africa", {"africa"}),
+        ("Remote - ANZ", {"oceania"}),
+        ("Remote - Oceania", {"oceania"}),
+        ("Remote - North America", {"north_america"}),
+        ("Remote - Americas", {"americas"}),
+        ("Remote - US", set()),
+    ],
+)
 def test_facts_regions_in_location(text, regions):
     assert facts(location=text).regions == regions
 
@@ -477,21 +507,24 @@ DE_RESIDENT = UserProfile(42, "DE", None, frozenset({"DE"}), (("JP", None),))
 NO_RESIDENCE = UserProfile(43, None, None, frozenset(), (("JP", None),))
 
 
-@pytest.mark.parametrize("location, user, kept", [
-    ("San Francisco, CA", BD_DE, False),
-    ("Remote - Germany", BD_DE, True),
-    ("Remote (EMEA)", DE_RESIDENT, True),
-    ("Remote (EMEA)", BD_DE, True),
-    ("Remote (EMEA)", BD_JP, False),
-    ("Remote (APAC)", BD_JP, True),
-    ("Remote", BD_JP, True),
-    ("Remote", BD_DE, True),
-    ("Dhaka, Bangladesh", BD_JP, True),  # residence
-    ("Remote, IN", BD_JP, False),
-    ("Remote - Worldwide", BD_JP, True),
-    ("Remote (UTC+2)", BD_JP, True),
-    ("San Francisco, CA", NO_RESIDENCE, True),  # unknown residence: cannot exclude
-])
+@pytest.mark.parametrize(
+    "location, user, kept",
+    [
+        ("San Francisco, CA", BD_DE, False),
+        ("Remote - Germany", BD_DE, True),
+        ("Remote (EMEA)", DE_RESIDENT, True),
+        ("Remote (EMEA)", BD_DE, True),
+        ("Remote (EMEA)", BD_JP, False),
+        ("Remote (APAC)", BD_JP, True),
+        ("Remote", BD_JP, True),
+        ("Remote", BD_DE, True),
+        ("Dhaka, Bangladesh", BD_JP, True),  # residence
+        ("Remote, IN", BD_JP, False),
+        ("Remote - Worldwide", BD_JP, True),
+        ("Remote (UTC+2)", BD_JP, True),
+        ("San Francisco, CA", NO_RESIDENCE, True),  # unknown residence: cannot exclude
+    ],
+)
 def test_keep_remote(location, user, kept):
     assert location_keep(facts(location=location), user) is kept
 
@@ -514,16 +547,19 @@ def test_keep_remote_target_city_named():
     assert location_keep(facts(location="Remote: München or Zürich, Switzerland"), u)
 
 
-@pytest.mark.parametrize("location, user, kept", [
-    ("London", GB_ONLY, True),
-    ("Berlin, DE", US_ONLY, False),
-    ("Dhaka, Bangladesh", DE_ONLY, False),  # residence does not count for onsite jobs
-    ("Remote (EMEA)", BD_DE, True),  # no country named: unknown
-    ("Berlin, Germany", DE_ONLY, True),
-    ("San Francisco, CA; London, United Kingdom", GB_ONLY, True),  # every segment counts
-    ("Kent", GB_ONLY, True),  # a small town alone is unknown
-    ("Kent", US_ONLY, True),
-])
+@pytest.mark.parametrize(
+    "location, user, kept",
+    [
+        ("London", GB_ONLY, True),
+        ("Berlin, DE", US_ONLY, False),
+        ("Dhaka, Bangladesh", DE_ONLY, False),  # residence does not count for onsite jobs
+        ("Remote (EMEA)", BD_DE, True),  # no country named: unknown
+        ("Berlin, Germany", DE_ONLY, True),
+        ("San Francisco, CA; London, United Kingdom", GB_ONLY, True),  # every segment counts
+        ("Kent", GB_ONLY, True),  # a small town alone is unknown
+        ("Kent", US_ONLY, True),
+    ],
+)
 def test_keep_onsite(location, user, kept):
     assert location_keep(facts(location=location, looks_remote=False), user) is kept
 
@@ -543,16 +579,19 @@ def test_unspecified_scope_with_only_foreign_locations_is_hidden():
 
 
 def test_unspecified_scope_with_residence_or_target_location_is_kept():
-    residence = remote_job("unspecified", [], locations=[{"city": None, "country": "US"}, {"city": None,
-                                                                                         "country": "BD"}])
+    residence = remote_job(
+        "unspecified", [], locations=[{"city": None, "country": "US"}, {"city": None, "country": "BD"}]
+    )
     assert remote_label(residence, U, AT) == "unspecified"
     target = remote_job("unspecified", [], locations=[{"city": "Berlin", "country": "de"}])
     assert remote_label(target, U, AT) == "unspecified"
 
 
 def test_unspecified_scope_without_countries_or_residence_is_unchanged():
-    assert remote_label(remote_job("unspecified", [], locations=[{"city": "Somewhere", "country": None}]), U,
-                        AT) == "unspecified"
+    assert (
+        remote_label(remote_job("unspecified", [], locations=[{"city": "Somewhere", "country": None}]), U, AT)
+        == "unspecified"
+    )
     bare = UserProfile(45, None, None, frozenset(), (("DE", None),))
     j = remote_job("unspecified", [], locations=[{"city": "San Francisco", "country": "US"}])
     assert remote_label(j, bare, AT) == "unspecified"
@@ -600,8 +639,11 @@ def test_keep_when_description_names_the_target_city():
 
 
 def test_keep_elastic_style_worldwide_remote():
-    f = facts(location="Ireland", description="Our company is distributed by intention. We hire the best "
-                                               "engineers we can find wherever they are. Remote role.")
+    f = facts(
+        location="Ireland",
+        description="Our company is distributed by intention. We hire the best "
+        "engineers we can find wherever they are. Remote role.",
+    )
     assert f.worldwide and location_keep(f, BD_DE)
 
 

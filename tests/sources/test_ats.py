@@ -94,7 +94,9 @@ async def test_transport_error_not_complete(ats):
     with respx.mock() as mock:
         mock.get(url__startswith=case["url"]).mock(side_effect=httpx.ConnectTimeout("slow"))
         async with make_client() as client:
-            ctx = FetchContext(client, [BoardRef(1, ats, case["slug"], "global")], [], frozenset(), timedelta(days=1), NOW, "")
+            ctx = FetchContext(
+                client, [BoardRef(1, ats, case["slug"], "global")], [], frozenset(), timedelta(days=1), NOW, ""
+            )
             (batch,) = [b async for b in case["src"]().fetch(ctx)]
     assert batch.complete is False and batch.error
 
@@ -112,7 +114,12 @@ async def test_duplicate_ids_in_response_kept_once(ats):
 async def test_greenhouse_parses_jobs():
     (batch,) = await run_source("greenhouse")
     j = batch.jobs[0]
-    assert (j.source, j.source_job_id, j.title, j.company) == ("greenhouse", "8332467", "Account Executive, AI Sales", "Stripe")
+    assert (j.source, j.source_job_id, j.title, j.company) == (
+        "greenhouse",
+        "8332467",
+        "Account Executive, AI Sales",
+        "Stripe",
+    )
     assert j.url == "https://stripe.com/jobs/search?gh_jid=8332467"
     assert j.location == "San Francisco, CA"
     assert j.remote_flag is None
@@ -138,9 +145,13 @@ async def test_greenhouse_listing_hash_tracks_the_listing_fields():
     (again,) = await run_source("greenhouse", body=clean_greenhouse())
     assert again.jobs[0].listing_hash == first  # stable across fetches
     assert len({j.listing_hash for j in base.jobs}) == 3
-    for field, value in [("title", "Other title"), ("location", {"name": "Elsewhere"}),
-                         ("updated_at", "2026-12-30T00:00:00-05:00"), ("first_published", "2026-12-01T00:00:00Z"),
-                         ("absolute_url", "https://stripe.com/jobs/other")]:
+    for field, value in [
+        ("title", "Other title"),
+        ("location", {"name": "Elsewhere"}),
+        ("updated_at", "2026-12-30T00:00:00-05:00"),
+        ("first_published", "2026-12-01T00:00:00Z"),
+        ("absolute_url", "https://stripe.com/jobs/other"),
+    ]:
         body = clean_greenhouse()
         body["jobs"][0][field] = value
         (batch,) = await run_source("greenhouse", body=body)
@@ -161,8 +172,14 @@ async def describe_job(**respond):
     with respx.mock() as mock:
         route = mock.get(GH_JOB_URL).mock(**respond)
         async with make_client() as client:
-            ctx = FetchContext(client, [BoardRef(3, "ashby", "x"), BoardRef(7, "greenhouse", "stripe")], [],
-                               frozenset(), timedelta(days=30), NOW)
+            ctx = FetchContext(
+                client,
+                [BoardRef(3, "ashby", "x"), BoardRef(7, "greenhouse", "stripe")],
+                [],
+                frozenset(),
+                timedelta(days=30),
+                NOW,
+            )
             text = await GreenhouseSource().describe(ctx, job)
     return text, route
 
@@ -180,15 +197,18 @@ async def test_greenhouse_describe_keeps_an_empty_description():
     assert text == ""
 
 
-@pytest.mark.parametrize("respond", [
-    dict(return_value=httpx.Response(404, json={"status": 404})),
-    dict(return_value=httpx.Response(500)),
-    dict(return_value=httpx.Response(200, json={"id": 8332467})),  # no content
-    dict(return_value=httpx.Response(200, json={"id": 8332467, "content": None})),
-    dict(return_value=httpx.Response(200, json=["not", "a", "job"])),
-    dict(return_value=httpx.Response(200, content=b"<html>not json")),
-    dict(side_effect=httpx.ConnectTimeout("slow")),
-])
+@pytest.mark.parametrize(
+    "respond",
+    [
+        dict(return_value=httpx.Response(404, json={"status": 404})),
+        dict(return_value=httpx.Response(500)),
+        dict(return_value=httpx.Response(200, json={"id": 8332467})),  # no content
+        dict(return_value=httpx.Response(200, json={"id": 8332467, "content": None})),
+        dict(return_value=httpx.Response(200, json=["not", "a", "job"])),
+        dict(return_value=httpx.Response(200, content=b"<html>not json")),
+        dict(side_effect=httpx.ConnectTimeout("slow")),
+    ],
+)
 async def test_greenhouse_describe_failure_is_none(respond):
     text, route = await describe_job(**respond)
     assert text is None and route.called
@@ -211,8 +231,9 @@ async def test_greenhouse_describe_is_paced_and_retried():
     (batch,) = await run_source("greenhouse", body=clean_greenhouse())
     rate = RateControl(sleep=sleep, jitter=lambda: 0.0)
     with respx.mock() as mock:
-        mock.get(GH_JOB_URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "3"}),
-                                              httpx.Response(200, json=one)])
+        mock.get(GH_JOB_URL).mock(
+            side_effect=[httpx.Response(429, headers={"Retry-After": "3"}), httpx.Response(200, json=one)]
+        )
         async with make_client(rate=rate) as client:
             ctx = FetchContext(client, [BoardRef(7, "greenhouse", "stripe")], [], frozenset(), timedelta(days=30), NOW)
             text = await GreenhouseSource().describe(ctx, batch.jobs[0])
@@ -321,7 +342,9 @@ async def test_lever_eu_fallback_sets_detected_host():
         mock.get(url__startswith=LEVER_URL).respond(404)
         eu = mock.get(url__startswith=LEVER_EU_URL).respond(200, json=clean_lever())
         async with make_client() as client:
-            ctx = FetchContext(client, [BoardRef(3, "lever", "palantir", "global")], [], frozenset(), timedelta(days=1), NOW, "")
+            ctx = FetchContext(
+                client, [BoardRef(3, "lever", "palantir", "global")], [], frozenset(), timedelta(days=1), NOW, ""
+            )
             (batch,) = [b async for b in LeverSource().fetch(ctx)]
     assert eu.called
     assert (batch.complete, batch.detected_host, len(batch.jobs)) == (True, "eu", 3)
@@ -332,7 +355,9 @@ async def test_lever_eu_board_goes_straight_to_eu():
         glob = mock.get(url__startswith=LEVER_URL).respond(200, json=[])
         mock.get(url__startswith=LEVER_EU_URL).respond(404)
         async with make_client() as client:
-            ctx = FetchContext(client, [BoardRef(3, "lever", "palantir", "eu")], [], frozenset(), timedelta(days=1), NOW, "")
+            ctx = FetchContext(
+                client, [BoardRef(3, "lever", "palantir", "eu")], [], frozenset(), timedelta(days=1), NOW, ""
+            )
             (batch,) = [b async for b in LeverSource().fetch(ctx)]
     assert not glob.called
     assert (batch.complete, batch.status, batch.detected_host) == (False, 404, None)
@@ -343,7 +368,9 @@ async def test_lever_both_hosts_404_not_complete():
         mock.get(url__startswith=LEVER_URL).respond(404)
         mock.get(url__startswith=LEVER_EU_URL).respond(404)
         async with make_client() as client:
-            ctx = FetchContext(client, [BoardRef(3, "lever", "palantir", "global")], [], frozenset(), timedelta(days=1), NOW, "")
+            ctx = FetchContext(
+                client, [BoardRef(3, "lever", "palantir", "global")], [], frozenset(), timedelta(days=1), NOW, ""
+            )
             (batch,) = [b async for b in LeverSource().fetch(ctx)]
     assert (batch.complete, batch.status, batch.detected_host) == (False, 404, None)
 
@@ -353,7 +380,11 @@ async def test_multiple_boards_yield_one_batch_each_and_only_own_ats():
         mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").respond(200, json=clean_greenhouse())
         mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(500)
         async with make_client() as client:
-            boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global"), BoardRef(3, "ashby", "x", "global")]
+            boards = [
+                BoardRef(1, "greenhouse", "a", "global"),
+                BoardRef(2, "greenhouse", "b", "global"),
+                BoardRef(3, "ashby", "x", "global"),
+            ]
             ctx = FetchContext(client, boards, [], frozenset(), timedelta(days=1), NOW, "")
             batches = {b.board_id: b async for b in GreenhouseSource().fetch(ctx)}
     assert set(batches) == {1, 2}
@@ -373,7 +404,9 @@ def test_lookback_drops_old_dated_postings():
 
 
 def test_html_to_text_keeps_paragraph_and_list_breaks():
-    text = html_to_text("<h2>Title</h2><p>First &amp; second</p><p>Para<br>two</p><ul><li>a</li><li>b</li></ul><script>x()</script>")
+    text = html_to_text(
+        "<h2>Title</h2><p>First &amp; second</p><p>Para<br>two</p><ul><li>a</li><li>b</li></ul><script>x()</script>"
+    )
     assert text == "Title\nFirst & second\nPara\ntwo\n- a\n- b"
 
 
@@ -395,7 +428,9 @@ async def test_invalid_json_and_unexpected_shape_are_incomplete(ats):
         with respx.mock(assert_all_called=False) as mock:
             mock.get(url__startswith=case["url"]).respond(200, **kwargs)
             async with make_client() as client:
-                ctx = FetchContext(client, [BoardRef(1, ats, case["slug"], "global")], [], frozenset(), timedelta(days=1), NOW, "")
+                ctx = FetchContext(
+                    client, [BoardRef(1, ats, case["slug"], "global")], [], frozenset(), timedelta(days=1), NOW, ""
+                )
                 (batch,) = [b async for b in case["src"]().fetch(ctx)]
         assert batch.complete is False and batch.error and batch.jobs == []
 
@@ -461,8 +496,12 @@ async def test_board_rate_limit_is_retried_then_reported_as_429():
 
     rate = RateControl(sleep=sleep, jitter=lambda: 0.0)
     with respx.mock() as mock:
-        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").mock(side_effect=[
-            httpx.Response(429, headers={"Retry-After": "4"}), httpx.Response(200, json=clean_greenhouse())])
+        mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/a/").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "4"}),
+                httpx.Response(200, json=clean_greenhouse()),
+            ]
+        )
         mock.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/b/").respond(429)
         async with make_client(rate=rate) as client:
             boards = [BoardRef(1, "greenhouse", "a", "global"), BoardRef(2, "greenhouse", "b", "global")]

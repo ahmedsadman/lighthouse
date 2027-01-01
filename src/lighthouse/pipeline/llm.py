@@ -141,8 +141,7 @@ class RemoteScope(BaseModel):
                 values = list(data.get("regions") or [])
             elif t == "timezones":
                 values = [
-                    sorted([z["min"], z["max"]]) if _is_num(z["min"]) and _is_num(z["max"])
-                    else [z["min"], z["max"]]
+                    sorted([z["min"], z["max"]]) if _is_num(z["min"]) and _is_num(z["max"]) else [z["min"], z["max"]]
                     for z in data.get("timezones") or []
                 ]
             else:
@@ -163,12 +162,7 @@ class RemoteScope(BaseModel):
         elif self.type == "regions":
             ok = all(v in REGIONS for v in self.values)
         elif self.type == "timezones":
-            ok = all(
-                isinstance(v, list)
-                and len(v) == 2
-                and all(_is_num(n) for n in v)
-                for v in self.values
-            )
+            ok = all(isinstance(v, list) and len(v) == 2 and all(_is_num(n) for n in v) for v in self.values)
         else:
             ok = True
         if not ok:
@@ -214,12 +208,8 @@ class Classification(BaseModel):
 
     @model_validator(mode="after")
     def _evidence_only_with_its_flag(self):
-        self.relocation_evidence = (
-            _clean_evidence(self.relocation_evidence) if self.relocation_support else None
-        )
-        self.visa_evidence = (
-            _clean_evidence(self.visa_evidence) if self.visa_sponsorship == "yes" else None
-        )
+        self.relocation_evidence = _clean_evidence(self.relocation_evidence) if self.relocation_support else None
+        self.visa_evidence = _clean_evidence(self.visa_evidence) if self.visa_sponsorship == "yes" else None
         return self
 
 
@@ -329,9 +319,7 @@ def build_classification_schema() -> dict:
                             "regions": {"type": "array", "items": region},
                             "timezones": {
                                 "type": "array",
-                                "items": _obj(
-                                    {"min": {"type": "number"}, "max": {"type": "number"}}
-                                ),
+                                "items": _obj({"min": {"type": "number"}, "max": {"type": "number"}}),
                             },
                         }
                     ),
@@ -435,9 +423,7 @@ class LLMClient:
         self._http = http
         self._routing = _routing(parse_reasoning(reasoning), parse_provider_sort(provider_sort))
 
-    async def _call(
-        self, system: str, user: str, name: str, schema: dict
-    ) -> tuple[Any, LLMUsage]:
+    async def _call(self, system: str, user: str, name: str, schema: dict) -> tuple[Any, LLMUsage]:
         payload = {
             "model": self._model,
             "messages": [
@@ -515,11 +501,7 @@ class LLMClient:
         out: list[str] = []
         for v in raw:
             v = v.strip().lower()
-            if (
-                v
-                and v not in out
-                and not any(w in SENIORITY for w in re.findall(r"[a-z0-9]+", v))
-            ):
+            if v and v not in out and not any(w in SENIORITY for w in re.findall(r"[a-z0-9]+", v)):
                 out.append(v)
         if not out:
             raise LLMJobError("no usable title variants", usage)

@@ -61,8 +61,9 @@ async def execute_run(
     return report
 
 
-async def _pipeline(db: AsyncSession, ctx: stages.RunContext, sources: Sequence[Source],
-                    settings: Settings) -> RunReport:
+async def _pipeline(
+    db: AsyncSession, ctx: stages.RunContext, sources: Sequence[Source], settings: Settings
+) -> RunReport:
     await stages.purge(db, ctx, timedelta(days=settings.retention_days))
     await ctx.beat(force=True)
     await stages.refresh_board_list(db, ctx, settings.ats_dataset_url, settings.ats_dataset_refresh_days)
@@ -70,8 +71,15 @@ async def _pipeline(db: AsyncSession, ctx: stages.RunContext, sources: Sequence[
     await stages.expand_variants(db, ctx)
     await ctx.beat(force=True)
     idx = await stages.build_indexes(db)
-    fresh = await stages.fetch_and_store(db, ctx, idx, sources, timedelta(days=settings.lookback_days),
-                                         settings.himalayas_api_key, settings.fetch_concurrency)
+    fresh = await stages.fetch_and_store(
+        db,
+        ctx,
+        idx,
+        sources,
+        timedelta(days=settings.lookback_days),
+        settings.himalayas_api_key,
+        settings.fetch_concurrency,
+    )
     await stages.save_discovered(db, ctx)
     await ctx.beat(force=True)
     retried = await stages.load_pending(db, ctx, idx, {c.job_id for c in fresh})

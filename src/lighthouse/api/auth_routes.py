@@ -3,9 +3,9 @@ from functools import cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
-from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from lighthouse import clock
 from lighthouse.api.schemas import LoginIn, RegisterIn, StatusOut
@@ -16,6 +16,7 @@ from lighthouse.auth.ratelimit import limit_auth
 from lighthouse.models import User
 
 router = APIRouter(prefix="/api")
+
 
 @cache
 def _dummy_hash() -> str:
@@ -73,9 +74,7 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)):
     if token:
         await sessions.delete_session(db, token)
     response = Response(status_code=204)
-    response.delete_cookie(
-        COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=request.url.scheme == "https"
-    )
+    response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=request.url.scheme == "https")
     return response
 
 

@@ -3,7 +3,6 @@ from functools import lru_cache
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 ATS_DATASET_URL = "https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv"
 
 # OPENROUTER_REASONING: "off" disables reasoning, "default" sends nothing (the model's own default), the rest are

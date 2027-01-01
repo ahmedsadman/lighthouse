@@ -6,14 +6,12 @@ import pytest
 from sqlalchemy import select
 
 from lighthouse.models import Job, PurgedJob
-from lighthouse.pipeline.store import (content_hash, listing_hashes, lookup_known, purged_keys, touch_seen,
-                                      upsert_jobs)
+from lighthouse.pipeline.store import content_hash, listing_hashes, lookup_known, purged_keys, touch_seen, upsert_jobs
 from lighthouse.sources.base import RawJob
 
 
 def raw(sid="1", title="Backend Engineer", desc="Build things", posted=None, source="greenhouse", board=None):
-    return RawJob(source, sid, f"https://x/{sid}", title, "Kestrel Pay", "Berlin", desc, posted, None,
-                  ("a",), board)
+    return RawJob(source, sid, f"https://x/{sid}", title, "Kestrel Pay", "Berlin", desc, posted, None, ("a",), board)
 
 
 async def test_unchanged_job_only_touched(session, fixed_now):

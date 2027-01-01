@@ -60,7 +60,11 @@ class LeverSource:
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):
             return None
-        job_id, title, url = str_or_none(item.get("id")), str_or_none(item.get("text")), str_or_none(item.get("hostedUrl"))
+        job_id, title, url = (
+            str_or_none(item.get("id")),
+            str_or_none(item.get("text")),
+            str_or_none(item.get("hostedUrl")),
+        )
         if not (job_id and title and url):
             return None
         cats = item.get("categories") if isinstance(item.get("categories"), dict) else {}

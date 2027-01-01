@@ -1,15 +1,15 @@
 import socket
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 
+import lighthouse.models  # noqa: F401  (register tables)
 from lighthouse import clock
 from lighthouse.config import Settings
 from lighthouse.db import Base, make_engine, make_session_factory
-import lighthouse.models  # noqa: F401  (register tables)
 
-START = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+START = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
 
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", None}

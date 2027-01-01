@@ -23,7 +23,7 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     url = _url()
     if url.startswith("sqlite:///") and ":memory:" not in url:
-        os.makedirs(os.path.dirname(os.path.abspath(url[len("sqlite:///"):])), exist_ok=True)
+        os.makedirs(os.path.dirname(os.path.abspath(url[len("sqlite:///") :])), exist_ok=True)
     engine = create_engine(url)
     with engine.connect() as conn:
         context.configure(connection=conn, target_metadata=target_metadata, compare_type=True)

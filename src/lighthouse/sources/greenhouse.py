@@ -45,7 +45,11 @@ class GreenhouseSource:
     def _parse(self, item: object, board: BoardRef, ctx: FetchContext) -> RawJob | None:
         if not isinstance(item, dict):
             return None
-        job_id, title, url = str_or_none(item.get("id")), str_or_none(item.get("title")), str_or_none(item.get("absolute_url"))
+        job_id, title, url = (
+            str_or_none(item.get("id")),
+            str_or_none(item.get("title")),
+            str_or_none(item.get("absolute_url")),
+        )
         if not (job_id and title and url):
             return None
         loc = item.get("location")
@@ -62,8 +66,7 @@ class GreenhouseSource:
             posted_at=parse_iso(raw_date, ctx.now),
             remote_flag=True if location and "remote" in location.lower() else None,
             ats_board_id=board.id,
-            listing_hash=listing_fingerprint(title, location, item.get("updated_at"), item.get("first_published"),
-                                             url),
+            listing_hash=listing_fingerprint(title, location, item.get("updated_at"), item.get("first_published"), url),
         )
 
     async def describe(self, ctx: FetchContext, job: RawJob) -> str | None:

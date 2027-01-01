@@ -48,5 +48,6 @@ def limit_auth(request: Request) -> None:
     ip = request.client.host if request.client else "unknown"
     retry = limiter.hit(f"{ip} {request.url.path}")
     if retry is not None:
-        raise HTTPException(status_code=429, detail="Too many attempts, try again later",
-                            headers={"Retry-After": str(retry)})
+        raise HTTPException(
+            status_code=429, detail="Too many attempts, try again later", headers={"Retry-After": str(retry)}
+        )

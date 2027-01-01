@@ -44,10 +44,23 @@ def rate(t: FakeTime, **kw) -> RateControl:
 # ─── Retry-After ────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("header, wait", [
-    ("2", 2.0), (" 7 ", 7.0), ("1.5", 1.5), ("120", 30.0), (None, 5.0), ("", 5.0), ("soon", 5.0), ("-3", 0.0),
-    ("nan", 5.0), ("NaN", 5.0), ("inf", 30.0), ("-inf", 0.0),
-])
+@pytest.mark.parametrize(
+    "header, wait",
+    [
+        ("2", 2.0),
+        (" 7 ", 7.0),
+        ("1.5", 1.5),
+        ("120", 30.0),
+        (None, 5.0),
+        ("", 5.0),
+        ("soon", 5.0),
+        ("-3", 0.0),
+        ("nan", 5.0),
+        ("NaN", 5.0),
+        ("inf", 30.0),
+        ("-inf", 0.0),
+    ],
+)
 def test_retry_after_seconds_parses_clamps_and_defaults(header, wait):
     assert retry_after_seconds(header) == wait
 
@@ -163,8 +176,9 @@ async def test_slowed_host_paces_later_requests():
     t = FakeTime()
     rc = rate(t)
     with respx.mock() as mock:
-        mock.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(200),
-                                        httpx.Response(200)])
+        mock.get(URL).mock(
+            side_effect=[httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(200), httpx.Response(200)]
+        )
         async with make_client(rate=rc) as client:
             await get_response(client, HOST, URL)  # 429 -> interval 0.5, immediate retry has to wait for it
             await get_response(client, HOST, URL)
@@ -240,8 +254,12 @@ async def test_stream_response_retries_429_after_retry_after_and_drains_the_erro
     t = FakeTime()
     err = TrackedBody()
     with respx.mock() as mock:
-        route = mock.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "3"}, content=err),
-                                                httpx.Response(200, content=b"ok")])
+        route = mock.get(URL).mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "3"}, content=err),
+                httpx.Response(200, content=b"ok"),
+            ]
+        )
         async with make_client(rate=rate(t)) as client:
             async with stream_response(client, HOST, URL) as resp:
                 assert resp.status_code == 200 and await resp.aread() == b"ok"

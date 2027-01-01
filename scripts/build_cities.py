@@ -41,33 +41,146 @@ MIN_ALTERNATE = 4
 _LATIN_EXTRA = frozenset(" -'’.")
 
 # Region words: places but not cities; the location filter handles them separately.
-REGION_WORDS = frozenset({
-    "europe", "asia", "africa", "america", "americas", "north america", "south america", "latin america",
-    "central america", "emea", "apac", "latam", "oceania", "middle east", "mena", "eea", "schengen", "anz",
-    "asia pacific", "dach", "benelux", "nordics", "nordic", "scandinavia", "baltics", "balkans", "caribbean",
-    "eastern europe", "western europe", "central europe", "southeast asia", "south asia", "east asia",
-})
+REGION_WORDS = frozenset(
+    {
+        "europe",
+        "asia",
+        "africa",
+        "america",
+        "americas",
+        "north america",
+        "south america",
+        "latin america",
+        "central america",
+        "emea",
+        "apac",
+        "latam",
+        "oceania",
+        "middle east",
+        "mena",
+        "eea",
+        "schengen",
+        "anz",
+        "asia pacific",
+        "dach",
+        "benelux",
+        "nordics",
+        "nordic",
+        "scandinavia",
+        "baltics",
+        "balkans",
+        "caribbean",
+        "eastern europe",
+        "western europe",
+        "central europe",
+        "southeast asia",
+        "south asia",
+        "east asia",
+    }
+)
 
 # Words common in job locations that are also (alternate) names of some city somewhere: never a city here.
-DENY = frozenset({
-    "remote", "hybrid", "onsite", "on site", "office", "home", "anywhere", "worldwide", "global", "flexible",
-    "multiple", "various", "locations", "location", "distributed", "international", "nationwide",
-    "headquarters", "field", "travel", "work", "usa", "us", "uk", "eu",
-    # extensions: other location-field noise
-    "virtual", "telecommute", "remote first", "hq", "campus", "any", "other", "none", "all", "area", "city",
-    "metro", "greater", "region", "regional", "state", "county", "province", "country", "north", "south",
-    "east", "west", "central", "downtown", "based", "flex", "home office", "work from home", "wfh",
-    "united", "states", "kingdom", "national", "local", "time", "zone", "timezone", "from", "center",
-    "centre", "hub", "valley",
-})
+DENY = frozenset(
+    {
+        "remote",
+        "hybrid",
+        "onsite",
+        "on site",
+        "office",
+        "home",
+        "anywhere",
+        "worldwide",
+        "global",
+        "flexible",
+        "multiple",
+        "various",
+        "locations",
+        "location",
+        "distributed",
+        "international",
+        "nationwide",
+        "headquarters",
+        "field",
+        "travel",
+        "work",
+        "usa",
+        "us",
+        "uk",
+        "eu",
+        # extensions: other location-field noise
+        "virtual",
+        "telecommute",
+        "remote first",
+        "hq",
+        "campus",
+        "any",
+        "other",
+        "none",
+        "all",
+        "area",
+        "city",
+        "metro",
+        "greater",
+        "region",
+        "regional",
+        "state",
+        "county",
+        "province",
+        "country",
+        "north",
+        "south",
+        "east",
+        "west",
+        "central",
+        "downtown",
+        "based",
+        "flex",
+        "home office",
+        "work from home",
+        "wfh",
+        "united",
+        "states",
+        "kingdom",
+        "national",
+        "local",
+        "time",
+        "zone",
+        "timezone",
+        "from",
+        "center",
+        "centre",
+        "hub",
+        "valley",
+    }
+)
 
 # Counties and areas that job locations name like cities, but where a same-named city elsewhere would decide the
 # country ("Surrey" is a large city in Canada, "Kent" a town in the US): never a city here.
-AREA_WORDS = frozenset({
-    "kent", "essex", "surrey", "sussex", "east sussex", "west sussex", "cornwall", "devon", "yorkshire",
-    "lancashire", "hampshire", "berkshire", "middlesex", "hertfordshire", "oxfordshire", "cambridgeshire",
-    "east bay", "thames valley", "highlands", "scottish highlands", "limburg",
-})
+AREA_WORDS = frozenset(
+    {
+        "kent",
+        "essex",
+        "surrey",
+        "sussex",
+        "east sussex",
+        "west sussex",
+        "cornwall",
+        "devon",
+        "yorkshire",
+        "lancashire",
+        "hampshire",
+        "berkshire",
+        "middlesex",
+        "hertfordshire",
+        "oxfordshire",
+        "cambridgeshire",
+        "east bay",
+        "thames valley",
+        "highlands",
+        "scottish highlands",
+        "limburg",
+    }
+)
 
 MANUAL_ALIASES = {"nyc": "US", "bay area": "US", "silicon valley": "US", "new england": "US"}
 
@@ -94,8 +207,9 @@ def dropped_keys() -> frozenset[str]:
 
 def is_major(cols: list[str]) -> bool:
     population = cols[COL_POPULATION].strip() if len(cols) > COL_POPULATION else ""
-    return cols[COL_FEATURE].strip() == CAPITAL_FEATURE or (population.isdigit() and
-                                                             int(population) >= MAJOR_POPULATION)
+    return cols[COL_FEATURE].strip() == CAPITAL_FEATURE or (
+        population.isdigit() and int(population) >= MAJOR_POPULATION
+    )
 
 
 def parse(lines) -> dict[str, tuple[set[str], set[str]]]:
@@ -136,9 +250,9 @@ def parse(lines) -> dict[str, tuple[set[str], set[str]]]:
 
 
 def write(index: dict[str, tuple[set[str], set[str]]], out: Path) -> None:
-    text = "".join(sorted(
-        f"{key}\t{','.join(sorted(ccs))}\t{','.join(sorted(majors))}\n" for key, (ccs, majors) in index.items()
-    ))
+    text = "".join(
+        sorted(f"{key}\t{','.join(sorted(ccs))}\t{','.join(sorted(majors))}\n" for key, (ccs, majors) in index.items())
+    )
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as gz:
         gz.write(text.encode("utf-8"))
@@ -176,8 +290,10 @@ def main(argv: list[str] | None = None) -> int:
         index = build(src, args.out)
     ambiguous = sum(1 for ccs, _ in index.values() if len(ccs) > 1)
     major = sum(1 for _, majors in index.values() if majors)
-    print(f"{len(index)} keys, {ambiguous} in more than one country, {major} major -> {args.out} "
-          f"({args.out.stat().st_size} bytes)")
+    print(
+        f"{len(index)} keys, {ambiguous} in more than one country, {major} major -> {args.out} "
+        f"({args.out.stat().st_size} bytes)"
+    )
     return 0
 
 

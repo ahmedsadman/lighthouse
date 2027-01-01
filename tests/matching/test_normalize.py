@@ -4,25 +4,28 @@ from lighthouse.matching import vocab
 from lighthouse.matching.normalize import builtin_chips, chip_key, chip_vocabulary, normalize
 
 
-@pytest.mark.parametrize("raw,expected", [
-    ("Senior Back-End Engineer, Payments", {"backend", "engineer", "payments"}),
-    ("Sr. Full Stack Dev – Remote", {"full-stack", "dev", "remote"}),
-    ("Backend Engineer (m/w/d)", {"backend", "engineer"}),
-    ("Backend Engineer m/f/d", {"backend", "engineer"}),
-    ("Engineer (f/m/x) / (h/f)", {"engineer"}),
-    ("C++ Engineer II", {"c++", "engineer"}),
-    ("C# Developer 3", {"c#", "developer"}),
-    ("Développeur Backend 🚀", {"developpeur", "backend"}),
-    ("Fullstack Front end Engineer", {"full-stack", "frontend", "engineer"}),
-    ("-- Staff Engineer --", {"engineer"}),
-    ("Straße Ingenieur", {"strasse", "ingenieur"}),
-    ("Søren Łódź Æon Œuvre Đorđe", {"soren", "lodz", "aeon", "oeuvre", "dorde"}),
-    ("Software-Engineer", {"software-engineer", "software", "engineer"}),
-    ("Full - Stack Developer", {"full-stack", "developer"}),
-    ("Front - End Developer", {"frontend", "developer"}),
-    ("F# Developer", {"f#", "developer"}),
-    ("", set()),
-])
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("Senior Back-End Engineer, Payments", {"backend", "engineer", "payments"}),
+        ("Sr. Full Stack Dev – Remote", {"full-stack", "dev", "remote"}),
+        ("Backend Engineer (m/w/d)", {"backend", "engineer"}),
+        ("Backend Engineer m/f/d", {"backend", "engineer"}),
+        ("Engineer (f/m/x) / (h/f)", {"engineer"}),
+        ("C++ Engineer II", {"c++", "engineer"}),
+        ("C# Developer 3", {"c#", "developer"}),
+        ("Développeur Backend 🚀", {"developpeur", "backend"}),
+        ("Fullstack Front end Engineer", {"full-stack", "frontend", "engineer"}),
+        ("-- Staff Engineer --", {"engineer"}),
+        ("Straße Ingenieur", {"strasse", "ingenieur"}),
+        ("Søren Łódź Æon Œuvre Đorđe", {"soren", "lodz", "aeon", "oeuvre", "dorde"}),
+        ("Software-Engineer", {"software-engineer", "software", "engineer"}),
+        ("Full - Stack Developer", {"full-stack", "developer"}),
+        ("Front - End Developer", {"frontend", "developer"}),
+        ("F# Developer", {"f#", "developer"}),
+        ("", set()),
+    ],
+)
 def test_normalize(raw, expected):
     assert normalize(raw) == frozenset(expected)
 

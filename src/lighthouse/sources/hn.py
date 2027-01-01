@@ -12,8 +12,20 @@ HOST = "hn.algolia.com"
 SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=30"
 ITEM_URL = "https://hn.algolia.com/api/v1/items/{}"
 _P_TAG = re.compile(r"<p\b[^>]*>", re.IGNORECASE)
-MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-          "November", "December")
+MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
 
 
 def _month_labels(now: datetime) -> list[str]:
@@ -29,7 +41,9 @@ class HNSource:
             status, body = await get_json(ctx.http, HOST, SEARCH_URL)
             hits = body.get("hits") if isinstance(body, dict) else None
             if not isinstance(hits, list):
-                yield FetchBatch(self.name, status=status, error=f"HTTP {status}" if body is None else "unexpected response shape")
+                yield FetchBatch(
+                    self.name, status=status, error=f"HTTP {status}" if body is None else "unexpected response shape"
+                )
                 return
             story_ids = self._story_ids(hits, ctx.now)
         except Exception as exc:
@@ -60,7 +74,9 @@ class HNSource:
         status, body = await get_json(ctx.http, HOST, ITEM_URL.format(story_id))
         children = body.get("children") if isinstance(body, dict) else None
         if not isinstance(children, list):
-            return FetchBatch(self.name, status=status, error=f"HTTP {status}" if body is None else "unexpected response shape")
+            return FetchBatch(
+                self.name, status=status, error=f"HTTP {status}" if body is None else "unexpected response shape"
+            )
         jobs: dict[str, RawJob] = {}
         for child in children:
             try:
