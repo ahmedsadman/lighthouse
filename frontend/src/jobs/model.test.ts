@@ -169,9 +169,37 @@ describe("jobs query", () => {
     expect(parseJobsQuery({})).toEqual({ kind: "all", hideSeen: false, q: "", job: null });
     expect(parseJobsQuery({ kind: "bogus", job: "x" })).toEqual({ kind: "all", hideSeen: false, q: "", job: null });
   });
+  test("without a kind in the URL, the kind follows the person's focus", () => {
+    expect(parseJobsQuery({}, "relocation").kind).toBe("relocation");
+    expect(parseJobsQuery({}, "remote").kind).toBe("remote");
+    expect(parseJobsQuery({}, "both").kind).toBe("all");
+    expect(parseJobsQuery({ kind: "bogus" }, "remote").kind).toBe("remote");
+  });
+  test("a kind in the URL wins over the focus, including an explicit all", () => {
+    expect(parseJobsQuery({ kind: "all" }, "remote").kind).toBe("all");
+    expect(parseJobsQuery({ kind: "remote" }, "relocation").kind).toBe("remote");
+    expect(parseJobsQuery({ kind: "abroad" }, "remote").kind).toBe("relocation");
+  });
   test("builds the search string, leaving defaults out", () => {
     expect(toJobsSearch({ kind: "all", hideSeen: false, q: "", job: null })).toBe("");
     expect(toJobsSearch({ kind: "remote", hideSeen: true, q: "data eng", job: 3 })).toBe("?kind=remote&seen=hide&q=data+eng&job=3");
     expect(toJobsSearch({ kind: "relocation", hideSeen: false, q: "  ", job: null })).toBe("?kind=abroad");
+  });
+  test("the focus's own kind is the default and left out; other kinds, all included, are written", () => {
+    const base = { hideSeen: false, q: "", job: null };
+    expect(toJobsSearch({ ...base, kind: "remote" }, "remote")).toBe("");
+    expect(toJobsSearch({ ...base, kind: "relocation" }, "relocation")).toBe("");
+    expect(toJobsSearch({ ...base, kind: "all" }, "remote")).toBe("?kind=all");
+    expect(toJobsSearch({ ...base, kind: "relocation" }, "remote")).toBe("?kind=abroad");
+    expect(toJobsSearch({ ...base, kind: "all" }, "both")).toBe("");
+  });
+  test("parse and build round-trip for every focus", () => {
+    for (const focus of ["relocation", "remote", "both"] as const) {
+      for (const kind of ["all", "relocation", "remote"] as const) {
+        const s = { kind, hideSeen: false, q: "", job: null };
+        const query = Object.fromEntries(new URLSearchParams(toJobsSearch(s, focus)));
+        expect(parseJobsQuery(query, focus)).toEqual(s);
+      }
+    }
   });
 });

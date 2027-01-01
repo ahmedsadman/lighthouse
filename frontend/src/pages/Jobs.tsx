@@ -64,7 +64,8 @@ function isTyping(t: EventTarget | null): boolean {
 function JobsBoard() {
   const { me, refresh } = useMe();
   const loc = useLocation();
-  const state = parseJobsQuery(loc.query);
+  const focus = me.focus;
+  const state = parseJobsQuery(loc.query, focus);
   const wide = useMedia(WIDE);
   const residence = me.residence_country;
   const q = state.q.trim();
@@ -88,13 +89,13 @@ function JobsBoard() {
   const lastOpened = useRef<number | null>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const current = useRef({ state, loc });
-  current.current = { state, loc };
+  const current = useRef({ state, loc, focus });
+  current.current = { state, loc, focus };
 
   /** Update the URL state. Filters replace the history entry; opening a job on a phone pushes one (Back closes it). */
   const setQuery = useCallback((patch: Partial<JobsQuery>, push = false) => {
-    const { state: s, loc: l } = current.current;
-    l.route(l.path + toJobsSearch({ ...s, ...patch }), !push);
+    const { state: s, loc: l, focus: f } = current.current;
+    l.route(l.path + toJobsSearch({ ...s, ...patch }, f), !push);
   }, []);
 
   const showFlash = useCallback((f: Flash | null) => {
@@ -430,7 +431,7 @@ function JobsBoard() {
               job={j}
               residence={residence}
               selected={wide && j.id === selectedId}
-              href={loc.path + toJobsSearch({ ...state, job: j.id })}
+              href={loc.path + toJobsSearch({ ...state, job: j.id }, focus)}
               onSelect={select}
             />
           ))}

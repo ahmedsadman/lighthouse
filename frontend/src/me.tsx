@@ -1,5 +1,6 @@
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
+import type { Focus } from "./jobs/model";
 
 export interface Me {
   id: number;
@@ -9,6 +10,8 @@ export interface Me {
   residence_country: string | null;
   timezone: string | null;
   min_yoe: number | null;
+  /** What the person is looking for; the Jobs kind filter defaults to it. */
+  focus: Focus;
   citizenships: string[];
   next_run_at: string | null;
   last_updated_at: string | null;

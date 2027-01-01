@@ -5,7 +5,7 @@ import type { JobDetail, JobRow } from "../jobs/model";
 import { Me, MeContext } from "../me";
 import { Jobs } from "./Jobs";
 
-const ME: Me = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: "BD", timezone: null, min_yoe: null, citizenships: [], next_run_at: null, last_updated_at: null };
+const ME: Me = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: "BD", timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
 
 function job(over: Partial<JobRow> = {}): JobRow {
   return {
@@ -275,6 +275,25 @@ test("kind switch writes the URL and requests that kind", async () => {
   await waitFor(() => expect(location.search).toBe("?kind=abroad"));
   await waitFor(() => expect(calls(fn).some((p) => p.includes("kind=relocation"))).toBe(true));
   expect(screen.getByRole("button", { name: "Move abroad" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("without a kind in the URL the list follows the focus from Settings", async () => {
+  const { fn } = setup([job()], { me: { ...ME, focus: "remote" } });
+  await screen.findByText("Backend Engineer");
+  expect(new URL(calls(fn)[0], "http://x").searchParams.get("kind")).toBe("remote");
+  expect(screen.getByRole("button", { name: "Remote" })).toHaveAttribute("aria-pressed", "true");
+  expect(location.search).toBe("");
+});
+
+test("with a focus, choosing All writes it to the URL", async () => {
+  const { fn } = setup([job()], { me: { ...ME, focus: "relocation" } });
+  await screen.findByText("Backend Engineer");
+  expect(screen.getByRole("button", { name: "Move abroad" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  await waitFor(() => expect(location.search).toBe("?kind=all"));
+  await waitFor(() => expect(calls(fn).some((p) => p.includes("kind=all"))).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Move abroad" }));
+  await waitFor(() => expect(location.search).toBe(""));
 });
 
 test("filters come from the URL", async () => {

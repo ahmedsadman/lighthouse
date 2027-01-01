@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Me, MeContext } from "../me";
 import { Admin } from "./Admin";
 
-const ME: Me = { id: 1, email: "root@x.io", is_admin: true, status: "approved", residence_country: null, timezone: null, min_yoe: null, citizenships: [], next_run_at: null, last_updated_at: null };
+const ME: Me = { id: 1, email: "root@x.io", is_admin: true, status: "approved", residence_country: null, timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
 const user = (o: object) => ({ id: 2, email: "u@x.io", status: "approved", is_admin: false, residence_country: "PK", created_at: "2026-12-20T00:00:00Z", last_active_at: null, online: false, title_count: 1, location_count: 1, ...o });
 const BOARDS = { active: 9412, total: 9900, by_origin: { dataset: 9400, manual: 48, discovered: 452 }, dataset_checked_at: "2026-12-28T09:00:00+00:00", dataset_changed_at: "2026-12-05T09:00:00+00:00", dataset_stale: false };
 const STATS = { next_run_at: null, interval_hours: 48, spend_30d_usd: 0.41, runs_30d: 15, jobs_stored: 6812, boards: BOARDS };

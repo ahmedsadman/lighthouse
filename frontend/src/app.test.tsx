@@ -11,7 +11,7 @@ function mockFetch(handler: (method: string, path: string) => { status: number; 
   return fn;
 }
 
-const ME = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: null, timezone: null, min_yoe: null, citizenships: [], next_run_at: null, last_updated_at: null };
+const ME = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: null, timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
 
 beforeEach(() => history.replaceState({}, "", "/"));
 afterEach(() => {

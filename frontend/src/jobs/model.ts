@@ -240,6 +240,9 @@ export function newSinceLabel(iso: string | null, now = Date.now()): string | nu
 
 export type Kind = "all" | "relocation" | "remote";
 
+/** What a person is looking for (Settings); the Jobs page's kind filter defaults to it. */
+export type Focus = "relocation" | "remote" | "both";
+
 export interface JobsQuery {
   kind: Kind;
   hideSeen: boolean;
@@ -248,23 +251,29 @@ export interface JobsQuery {
   job: number | null;
 }
 
-const KIND_PARAM: Record<Kind, string | null> = { all: null, relocation: "abroad", remote: "remote" };
+const KIND_PARAM: Record<Kind, string> = { all: "all", relocation: "abroad", remote: "remote" };
+const FOCUS_KIND: Record<Focus, Kind> = { relocation: "relocation", remote: "remote", both: "all" };
 
-export function parseJobsQuery(query: Record<string, string | undefined>): JobsQuery {
-  const kind: Kind = query.kind === "abroad" ? "relocation" : query.kind === "remote" ? "remote" : "all";
+/** The kind shown when the URL names none. */
+export function defaultKind(focus: Focus | null | undefined): Kind {
+  return FOCUS_KIND[focus ?? "both"] ?? "all";
+}
+
+export function parseJobsQuery(query: Record<string, string | undefined>, focus: Focus = "both"): JobsQuery {
+  const named = (Object.keys(KIND_PARAM) as Kind[]).find((k) => KIND_PARAM[k] === query.kind);
   const job = Number(query.job);
   return {
-    kind,
+    kind: named ?? defaultKind(focus),
     hideSeen: query.seen === "hide",
     q: query.q ?? "",
     job: query.job && Number.isInteger(job) && job > 0 ? job : null,
   };
 }
 
-export function toJobsSearch(s: JobsQuery): string {
+/** The URL search for `s`; the focus's own kind is the default and left out (so "All" is written when it isn't). */
+export function toJobsSearch(s: JobsQuery, focus: Focus = "both"): string {
   const p = new URLSearchParams();
-  const kind = KIND_PARAM[s.kind];
-  if (kind) p.set("kind", kind);
+  if (s.kind !== defaultKind(focus)) p.set("kind", KIND_PARAM[s.kind]);
   if (s.hideSeen) p.set("seen", "hide");
   if (s.q.trim()) p.set("q", s.q.trim());
   if (s.job !== null) p.set("job", String(s.job));
