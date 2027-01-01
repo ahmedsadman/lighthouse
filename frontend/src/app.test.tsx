@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAuthenticated } from "./api";
 import { App } from "./app";
 
 function mockFetch(handler: (method: string, path: string) => { status: number; body?: unknown }) {
@@ -13,7 +14,10 @@ function mockFetch(handler: (method: string, path: string) => { status: number; 
 
 const ME = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: null, timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
 
-beforeEach(() => history.replaceState({}, "", "/"));
+beforeEach(() => {
+  history.replaceState({}, "", "/");
+  setAuthenticated(false); // module state: a session established by an earlier test is not this one's
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -36,17 +40,41 @@ test("register shows pending message", async () => {
   render(<App />);
   fireEvent.input(await screen.findByLabelText("Email"), { target: { value: "x@y.co" } });
   fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
-  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   await screen.findByText(/your account is waiting for approval/);
   expect(screen.getByRole("link", { name: "Go to log in" })).toHaveAttribute("href", "/login");
 });
 
-test("403 shows suspended notice only", async () => {
-  mockFetch(() => ({ status: 403, body: { detail: "forbidden" } }));
+test("403 for a suspended account says so, what to do, and offers Log out", async () => {
+  mockFetch(() => ({ status: 403, body: { detail: "Account suspended" } }));
   render(<App />);
-  await screen.findByText(/suspended or rejected/);
+  await screen.findByRole("heading", { name: "Account suspended" });
+  expect(screen.getByText(/Contact the admin of this Lighthouse/)).toBeInTheDocument();
   expect(screen.queryByText("Jobs")).toBeNull();
   expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
+  expect(document.title).toBe("Account suspended · Lighthouse");
+});
+
+test("403 for a rejected registration says it wasn't approved", async () => {
+  mockFetch(() => ({ status: 403, body: { detail: "Account rejected" } }));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Registration not approved" });
+  expect(screen.getByText(/Contact the admin of this Lighthouse/)).toBeInTheDocument();
+});
+
+test("403 without a known reason still explains and offers Log out", async () => {
+  mockFetch(() => ({ status: 403, body: { detail: "forbidden" } }));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Account not active" });
+  expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
+});
+
+test("blocked screen: Log out returns to the login page without an expiry notice", async () => {
+  mockFetch((method, path) => (path === "/api/me" ? { status: 403, body: { detail: "Account suspended" } } : { status: 204 }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await screen.findByRole("heading", { name: "Log in" });
+  expect(screen.queryByText(/session expired/)).toBeNull();
 });
 
 test("logged-in user sees nav without Admin, and keepalive starts", async () => {
@@ -139,12 +167,16 @@ test("keep-alive stops and redirects when extend returns 401", async () => {
   }
 });
 
-test("/about is reachable when anonymous", async () => {
-  history.replaceState({}, "", "/about");
-  mockFetch(() => ({ status: 401 }));
-  render(<App />);
-  await screen.findByRole("heading", { name: "About Lighthouse" });
-  expect(location.pathname).toBe("/about");
+test("/about and /how-it-works are reachable when anonymous", async () => {
+  for (const path of ["/about", "/how-it-works"]) {
+    history.replaceState({}, "", path);
+    mockFetch(() => ({ status: 401 }));
+    render(<App />);
+    await screen.findByRole("heading", { name: "How Lighthouse works", level: 1 });
+    expect(location.pathname).toBe(path);
+    expect(document.title).toBe("How it works · Lighthouse");
+    cleanup();
+  }
 });
 
 test("non-admin visiting /admin does not see admin content", async () => {
@@ -235,7 +267,7 @@ test("shell: account menu shows the email, How it works and Log out", async () =
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
   expect(screen.getByText("a@b.co")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/about");
+  expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/how-it-works");
   expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
   expect(document.querySelector("footer")).toBeNull();
 });
@@ -271,4 +303,78 @@ test("shell: the page container wraps every page in one main landmark", async ()
   await screen.findByRole("heading", { name: "Jobs" });
   expect(screen.getAllByRole("main")).toHaveLength(1);
   expect(screen.getByRole("main")).toHaveClass("page");
+});
+
+// ---- session states ----
+
+test("session expiry: login says so and returns to the page and query the person was on", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    history.replaceState({}, "", "/settings?from=test");
+    let expired = false;
+    let loggedIn = true;
+    mockFetch((method, path) => {
+      if (path === "/api/session/extend") return expired ? { status: 401 } : { status: 204 };
+      if (path === "/api/me") return loggedIn ? { status: 200, body: ME } : { status: 401 };
+      if (method === "POST" && path === "/api/auth/login") { loggedIn = true; return { status: 200, body: {} }; }
+      return { status: 200, body: [] };
+    });
+    render(<App />);
+    await screen.findAllByRole("link", { name: "Settings" });
+    expired = true;
+    loggedIn = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    await screen.findByRole("heading", { name: "Log in" });
+    expect(location.pathname).toBe("/login");
+    expect(screen.getByText("Your session expired. Log in again to continue.")).toBeInTheDocument();
+    expired = false;
+    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "a@b.co" } });
+    fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => expect(location.pathname + location.search).toBe("/settings?from=test"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a first visit to a deep link goes to login without the expiry notice, then back to the link", async () => {
+  history.replaceState({}, "", "/settings");
+  let loggedIn = false;
+  mockFetch((method, path) => {
+    if (path === "/api/me") return loggedIn ? { status: 200, body: ME } : { status: 401 };
+    if (method === "POST" && path === "/api/auth/login") { loggedIn = true; return { status: 200, body: {} }; }
+    return { status: 200, body: [] };
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Log in" });
+  expect(screen.queryByText(/session expired/)).toBeNull();
+  fireEvent.input(screen.getByLabelText("Email"), { target: { value: "a@b.co" } });
+  fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+  await waitFor(() => expect(location.pathname).toBe("/settings"));
+});
+
+test("logging out does not show the expiry notice", async () => {
+  mockFetch((_m, path) => (path === "/api/me" ? { status: 200, body: ME } : { status: 204 }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await screen.findByRole("heading", { name: "Log in" });
+  expect(location.search).toBe("");
+  expect(screen.queryByText(/session expired/)).toBeNull();
+});
+
+test("login ignores a return target on another site", async () => {
+  history.replaceState({}, "", "/login?next=%2F%2Fevil.example%2Fx");
+  let loggedIn = false;
+  mockFetch((method, path) => {
+    if (path === "/api/me") return loggedIn ? { status: 200, body: ME } : { status: 401 };
+    if (method === "POST" && path === "/api/auth/login") { loggedIn = true; return { status: 200, body: {} }; }
+    return { status: 200, body: [] };
+  });
+  render(<App />);
+  fireEvent.input(await screen.findByLabelText("Email"), { target: { value: "a@b.co" } });
+  fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+  await waitFor(() => expect(location.pathname + location.search).toBe("/"));
 });

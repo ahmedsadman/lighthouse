@@ -185,9 +185,50 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------- shared building blocks ---------- */
 .card { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: var(--space-5) var(--space-5); margin-bottom: var(--space-4); }
-.auth .auth-card { max-width: 400px; margin: var(--space-7) auto; padding: var(--space-6); }
+.auth .auth-card { max-width: 420px; margin: var(--space-9) auto var(--space-7); padding: var(--space-6); }
 .auth-card h1 { margin-bottom: var(--space-4); }
-.auth-alt { margin: var(--space-4) 0 0; color: var(--ink-2); }
+.auth-card h1 + p { margin-bottom: var(--space-3); }
+.auth-brand { margin: 0 0 var(--space-6); padding-bottom: var(--space-5); border-bottom: 1px solid var(--rule); }
+.auth-brand .wordmark { display: block; min-height: 0; margin: 0 0 var(--space-2); font-size: var(--text-xl); }
+.auth-tagline { margin: 0; color: var(--ink-2); text-wrap: pretty; }
+.auth-card h1:has(+ .auth-note) { margin-bottom: var(--space-1); }
+.auth-note { margin: 0 0 var(--space-5); color: var(--ink-2); }
+.auth-submit { width: 100%; margin-top: var(--space-2); }
+.auth-alt { margin: var(--space-5) 0 0; color: var(--ink-2); }
+.auth-alt.auth-how { margin-top: var(--space-1); }
+.auth-how a { display: inline-flex; align-items: center; min-height: var(--touch); }
+.field input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.field-hint { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--ink-2); }
+.field label:has(+ .field-hint) { margin-bottom: 0; }
+.field-err a { color: inherit; }
+@media (max-width: 479.98px) {
+  .page.auth { padding-top: var(--space-4); }
+  .auth .auth-card { margin: 0 auto; padding: var(--space-5); }
+}
+
+/* How it works: a reading page */
+.page.how { max-width: calc(720px + 2 * var(--gutter)); }
+.how > .sub { max-width: 62ch; font-size: var(--text-md); line-height: 1.5; }
+.how section { margin-top: var(--space-8); }
+.how h2 { font-size: var(--text-lg); line-height: 1.25; margin: 0 0 var(--space-3); }
+.how p { max-width: 68ch; }
+.how-status { font-style: italic; font-size: var(--text-sm); color: var(--ink-2); }
+.how-steps { margin: 0; padding-left: 1.5em; max-width: 68ch; }
+.how-steps li { margin-bottom: var(--space-3); padding-left: var(--space-1); }
+.how-steps li::marker { font: 700 var(--text-base) var(--font-label); color: var(--ink-2); }
+.legend { margin: var(--space-4) 0; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); }
+.legend > div { padding: var(--space-4) var(--space-5); }
+.legend > div + div { border-top: 1px solid var(--rule); }
+.legend dt { font-size: var(--text-md); line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.legend dt.v-unknown { font-weight: 600; }
+.legend dd { margin: var(--space-1) 0 0; color: var(--ink-2); }
+@media (min-width: 720px) {
+  .legend > div { display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: var(--space-5); align-items: baseline; }
+  .legend dd { margin: 0; }
+}
+.how-note { font-size: var(--text-sm); color: var(--ink-2); }
+.how-credits { margin: 0; padding-left: 1.25em; }
+.how-credits li { margin-bottom: var(--space-2); }
 
 .field { margin-bottom: var(--space-4); }
 .field label { display: block; font-size: var(--text-sm); font-weight: 600; color: var(--ink); margin-bottom: var(--space-1); }
@@ -335,6 +376,10 @@ a.job[aria-current="true"] { background: var(--surface); box-shadow: inset 0 0 0
 .fold[open] .fold-less { display: inline; }
 .fold p { margin: var(--space-2) 0 0; }
 .jd-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-7); }
+.jd-how { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.jd-how a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--ink-2); }
+.jd-how a:hover { color: var(--ink); }
+.jd-how + .jd-keys { margin-top: var(--space-1); }
 .jd-keys { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-2); }
 kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); font: 600 var(--text-sm) / 1.4 var(--font-label); text-align: center; color: var(--ink); }
 .jd-empty { padding: var(--space-9) var(--space-8); color: var(--ink-2); }

@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, humanError, request } from "../api";
+import { FieldError } from "../components/FieldError";
 import { Page } from "../components/Page";
 import { YoeStepper } from "../components/YoeStepper";
 import { useDebouncedSave, useMounted } from "../hooks";
@@ -88,19 +89,6 @@ function Tag({ label, removeLabel, onRemove }: { label: string; removeLabel: str
         <XIcon />
       </button>
     </li>
-  );
-}
-
-function FieldError({ id, text }: { id: string; text?: string }) {
-  if (!text) return null;
-  return (
-    <p class="field-err" id={id} role="alert">
-      <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7.5v5.5M12 16.5v.01" />
-      </svg>
-      <span>{text}</span>
-    </p>
   );
 }
 

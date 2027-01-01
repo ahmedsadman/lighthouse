@@ -214,6 +214,9 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
           {job.viewed ? "Mark unseen" : "Mark seen"}
         </button>
       </div>
+      <p class="jd-how">
+        <a href="/how-it-works#verdicts">How verdicts are checked</a>
+      </p>
       {showKeys && (
         <p class="jd-keys">
           Keys: <kbd>j</kbd> <kbd>k</kbd> next and previous · <kbd>o</kbd> open posting · <kbd>v</kbd> seen

@@ -71,7 +71,7 @@ function AccountMenu({ me, logout }: { me: Me; logout: () => Promise<void> }) {
             <span>Signed in as</span>
             <b>{me.email}</b>
           </p>
-          <a href="/about">How it works</a>
+          <a href="/how-it-works">How it works</a>
           <button type="button" onClick={() => void logout()}>
             Log out
           </button>
