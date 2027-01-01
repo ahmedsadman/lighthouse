@@ -42,17 +42,18 @@ class RateLimiter:
 
 
 def client_ip(request: Request) -> str:
-    """Cloudflare's `CF-Connecting-IP` when present, else the peer address, else "unknown"."""
-    cf = request.headers.get("cf-connecting-ip", "").strip()
-    if cf:
-        return cf
+    """Cloudflare's `CF-Connecting-IP` when trusted (TRUST_CF_CONNECTING_IP) and present, else the peer address, else
+    "unknown"."""
+    if request.app.state.settings.trust_cf_connecting_ip:
+        cf = request.headers.get("cf-connecting-ip", "").strip()
+        if cf:
+            return cf
     return request.client.host if request.client else "unknown"
 
 
 def limit_auth(request: Request) -> None:
-    """Dependency: per client IP and endpoint. In production the origin only accepts traffic from Cloudflare, so
-    `CF-Connecting-IP` is trustworthy and identifies the real client; local setups have no such header and fall back
-    to the peer address."""
+    """Dependency: per client IP and endpoint. With TRUST_CF_CONNECTING_IP (production: the origin only accepts
+    traffic from Cloudflare) `CF-Connecting-IP` identifies the real client; otherwise the peer address is used."""
     limiter: RateLimiter = request.app.state.auth_limiter
     ip = client_ip(request)
     retry = limiter.hit(f"{ip} {request.url.path}")

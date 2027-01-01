@@ -200,6 +200,7 @@ def test_rate_limiter_window(fixed_now):
 async def test_rate_limit_keys_on_cf_connecting_ip(app, fixed_now):
     from httpx import ASGITransport, AsyncClient
 
+    app.state.settings.trust_cf_connecting_ip = True
     body = {"email": "nobody@example.com", "password": "password123"}
     async with AsyncClient(transport=ASGITransport(app=app, client=("10.0.0.5", 1)), base_url="http://t") as c:
         first = {"CF-Connecting-IP": "198.51.100.1"}
@@ -210,15 +211,32 @@ async def test_rate_limit_keys_on_cf_connecting_ip(app, fixed_now):
         assert (await c.post("/api/auth/login", json=body, headers=other)).status_code != 429
 
 
+async def test_cf_header_ignored_when_not_trusted(app, fixed_now):
+    from httpx import ASGITransport, AsyncClient
+
+    assert app.state.settings.trust_cf_connecting_ip is False
+    body = {"email": "nobody@example.com", "password": "password123"}
+    async with AsyncClient(transport=ASGITransport(app=app, client=("10.0.0.5", 1)), base_url="http://t") as c:
+        for i in range(10):
+            headers = {"CF-Connecting-IP": f"198.51.100.{i}"}
+            assert (await c.post("/api/auth/login", json=body, headers=headers)).status_code != 429
+        headers = {"CF-Connecting-IP": "198.51.100.99"}
+        assert (await c.post("/api/auth/login", json=body, headers=headers)).status_code == 429
+
+
 def test_empty_cf_header_falls_back_to_peer():
+    from types import SimpleNamespace
+
     from starlette.requests import Request
 
     from lighthouse.auth.ratelimit import client_ip
 
-    def make(header: str | None, client: tuple[str, int] | None) -> Request:
+    def make(header: str | None, client: tuple[str, int] | None, trust: bool = True) -> Request:
         headers = [(b"cf-connecting-ip", header.encode())] if header is not None else []
-        return Request({"type": "http", "headers": headers, "client": client})
+        app = SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace(trust_cf_connecting_ip=trust)))
+        return Request({"type": "http", "headers": headers, "client": client, "app": app})
 
     assert client_ip(make("", ("10.0.0.5", 1234))) == "10.0.0.5"
     assert client_ip(make(" 203.0.113.9 ", ("10.0.0.5", 1234))) == "203.0.113.9"
+    assert client_ip(make(" 203.0.113.9 ", ("10.0.0.5", 1234), trust=False)) == "10.0.0.5"
     assert client_ip(make(None, None)) == "unknown"

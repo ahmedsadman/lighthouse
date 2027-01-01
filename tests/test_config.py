@@ -12,6 +12,7 @@ def test_defaults(monkeypatch):
     assert (s.poll_interval_hours, s.session_idle_minutes, s.retention_days, s.lookback_days) == (48, 30, 90, 60)
     assert s.database_url == "sqlite+aiosqlite:///data/lighthouse.db"
     assert s.himalayas_api_key == ""
+    assert s.trust_cf_connecting_ip is False
     assert s.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert s.openrouter_reasoning == "off"
     assert s.openrouter_provider_sort == "price"
