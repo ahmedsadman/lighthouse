@@ -16,7 +16,8 @@ import { Settings } from "./pages/Settings";
 /** Why an account can't use the app: the server says which in its 403 ("Account suspended"). */
 type BlockedReason = "suspended" | "rejected" | null;
 
-type MeState = { kind: "loading" } | { kind: "anon" } | { kind: "blocked"; reason: BlockedReason } | { kind: "ok"; me: Me };
+type MeState =
+  { kind: "loading" } | { kind: "anon" } | { kind: "blocked"; reason: BlockedReason } | { kind: "ok"; me: Me };
 
 const PUBLIC_PATHS = ["/login", "/register", "/about", "/how-it-works"];
 const AUTH_PATHS = ["/login", "/register"];
@@ -53,7 +54,9 @@ function Blocked({ reason, logout }: { reason: BlockedReason; logout: () => Prom
           <h1>{title}</h1>
           <p>{why}</p>
           <p>Contact the admin of this Lighthouse if you think this is a mistake.</p>
-          <button type="button" class="btn auth-submit" onClick={() => void logout()}>Log out</button>
+          <button type="button" class="btn auth-submit" onClick={() => void logout()}>
+            Log out
+          </button>
         </div>
       </Page>
     </div>
@@ -66,7 +69,9 @@ function Booting() {
     <div class="app">
       <TopBar />
       <Page title="" busy>
-        <p class="vh" role="status">Loading…</p>
+        <p class="vh" role="status">
+          Loading…
+        </p>
         <div class="skeleton" aria-hidden="true">
           <span class="sk sk-h" />
           <span class="sk" />
@@ -93,7 +98,8 @@ function Shell() {
   const signedOut = useCallback(
     (expired = false) => {
       setState((s) => (s.kind === "anon" ? s : { kind: "anon" }));
-      if (!PUBLIC_PATHS.includes(location.pathname)) route(loginPath(location.pathname + location.search, expired), true);
+      if (!PUBLIC_PATHS.includes(location.pathname))
+        route(loginPath(location.pathname + location.search, expired), true);
     },
     [route],
   );
@@ -104,7 +110,8 @@ function Shell() {
       setAuthenticated(true);
       setState({ kind: "ok", me });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) setState({ kind: "blocked", reason: blockedReason(err.message) });
+      if (err instanceof ApiError && err.status === 403)
+        setState({ kind: "blocked", reason: blockedReason(err.message) });
       else if (err instanceof ApiError && err.status === 401) signedOut();
       else throw err;
     }

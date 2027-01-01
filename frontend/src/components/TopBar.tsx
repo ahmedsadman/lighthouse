@@ -63,7 +63,9 @@ function AccountMenu({ me, logout }: { me: Me; logout: () => Promise<void> }) {
         aria-controls="account-menu"
         onClick={() => setOpen(!open)}
       >
-        <span class="avatar" aria-hidden="true">{me.email.charAt(0).toUpperCase()}</span>
+        <span class="avatar" aria-hidden="true">
+          {me.email.charAt(0).toUpperCase()}
+        </span>
       </button>
       {open && (
         <div class="menu" id="account-menu">
@@ -88,7 +90,9 @@ export function TopBar() {
   return (
     <header class="topbar">
       <div class="topbar-in">
-        <a class="wordmark" href="/">Lighthouse</a>
+        <a class="wordmark" href="/">
+          Lighthouse
+        </a>
         {me && (
           <>
             <nav class="topnav" aria-label="Main">

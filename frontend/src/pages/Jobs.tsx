@@ -7,7 +7,17 @@ import { useDebouncedSave, useLatestRequest, useMedia } from "../hooks";
 import { FilterControls, FilterSheet, FiltersButton, KindSwitch, SearchBox } from "../jobs/Filters";
 import { JobDetailPane, rowFromDetail } from "../jobs/JobDetailPane";
 import { JobEntry, JobListSkeleton } from "../jobs/JobList";
-import { JobDetail, JobRow, JobsPage, JobsQuery, Kind, emptyListState, newSinceLabel, parseJobsQuery, toJobsSearch } from "../jobs/model";
+import {
+  JobDetail,
+  JobRow,
+  JobsPage,
+  JobsQuery,
+  Kind,
+  emptyListState,
+  newSinceLabel,
+  parseJobsQuery,
+  toJobsSearch,
+} from "../jobs/model";
 import { useMe } from "../me";
 import { formatStamp, hoursUntil } from "../time";
 
@@ -43,7 +53,9 @@ function PendingJobs() {
       </Notice>
       <div class="jobs-state">
         <p>Nothing to show yet.</p>
-        <a class="btn primary" href="/settings">Set up my search</a>
+        <a class="btn primary" href="/settings">
+          Set up my search
+        </a>
       </div>
     </Page>
   );
@@ -240,7 +252,8 @@ function JobsBoard() {
     } else if (!detailOpen && wasOpen.current) {
       pushedDetail.current = false;
       window.scrollTo(0, listScroll.current);
-      if (lastOpened.current !== null) document.querySelector<HTMLElement>(`[data-job="${lastOpened.current}"]`)?.focus();
+      if (lastOpened.current !== null)
+        document.querySelector<HTMLElement>(`[data-job="${lastOpened.current}"]`)?.focus();
     }
     wasOpen.current = detailOpen;
   }, [detailOpen]);
@@ -291,7 +304,11 @@ function JobsBoard() {
       applySeen(job_ids, true);
       setList((p) => p && { ...p, newCount: 0 });
       const n = job_ids.length;
-      showFlash({ tone: "info", text: `Marked ${n} new job${n === 1 ? "" : "s"} seen.`, undo: () => void undoMarkAll(job_ids, before) });
+      showFlash({
+        tone: "info",
+        text: `Marked ${n} new job${n === 1 ? "" : "s"} seen.`,
+        undo: () => void undoMarkAll(job_ids, before),
+      });
     } catch (e) {
       showFlash({ tone: "error", text: humanError(e, "mark the new jobs seen") });
     }
@@ -371,15 +388,26 @@ function JobsBoard() {
         <div class="jobs-state" role="alert">
           <p class="state-title">{splitMessage(error.message)[0]}</p>
           {splitMessage(error.message)[1] && <p>{splitMessage(error.message)[1]}</p>}
-          <button type="button" class="btn" onClick={() => void load(0)}>Retry</button>
+          <button type="button" class="btn" onClick={() => void load(0)}>
+            Retry
+          </button>
         </div>
       );
     }
     if (!list) return <JobListSkeleton />;
     const head = (
       <div class="jobs-head">
-        <h2 class="jobs-summary" title={list.newSince ? `New: found by the update of ${formatStamp(list.newSince)} and not opened yet` : undefined}>
-          {since ? (newCount > 0 ? `New since ${since} · ${newCount}` : `Nothing new since ${since}`) : `${list.total} job${list.total === 1 ? "" : "s"}`}
+        <h2
+          class="jobs-summary"
+          title={
+            list.newSince ? `New: found by the update of ${formatStamp(list.newSince)} and not opened yet` : undefined
+          }
+        >
+          {since
+            ? newCount > 0
+              ? `New since ${since} · ${newCount}`
+              : `Nothing new since ${since}`
+            : `${list.total} job${list.total === 1 ? "" : "s"}`}
         </h2>
         {newCount > 0 && (
           <button type="button" class="linkbtn" onClick={() => void markAllSeen()}>
@@ -403,19 +431,31 @@ function JobsBoard() {
                   ? `Lighthouse looks for new jobs every 48 hours; the next update is in ${next}.`
                   : "Add the job titles and places you want in Settings to get started."}
               </p>
-              <a class="btn" href="/settings">Check your search in Settings</a>
+              <a class="btn" href="/settings">
+                Check your search in Settings
+              </a>
             </div>
           ) : empty === "caught-up" ? (
             <div class="jobs-state">
               <p class="state-title">You're caught up</p>
-              <p>Every {kindWord} in your list is seen. {nextLine}</p>
-              <button type="button" class="btn" onClick={() => setQuery({ hideSeen: false, job: null })}>Show seen jobs</button>
+              <p>
+                Every {kindWord} in your list is seen. {nextLine}
+              </p>
+              <button type="button" class="btn" onClick={() => setQuery({ hideSeen: false, job: null })}>
+                Show seen jobs
+              </button>
             </div>
           ) : (
             <div class="jobs-state">
               <p class="state-title">No jobs match these filters</p>
-              {minYoe !== null && <p>Your minimum experience ({minYoe}+ years) also applies; change it under Filters.</p>}
-              {filtered && <button type="button" class="btn" onClick={clearFilters}>Clear filters</button>}
+              {minYoe !== null && (
+                <p>Your minimum experience ({minYoe}+ years) also applies; change it under Filters.</p>
+              )}
+              {filtered && (
+                <button type="button" class="btn" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              )}
             </div>
           )}
         </>
@@ -439,8 +479,14 @@ function JobsBoard() {
         </ul>
         {items.length < list.total ? (
           <div class="jobs-more">
-            <p class="num">Showing {items.length} of {list.total}</p>
-            {error && <p class="err" role="alert">{error.message}</p>}
+            <p class="num">
+              Showing {items.length} of {list.total}
+            </p>
+            {error && (
+              <p class="err" role="alert">
+                {error.message}
+              </p>
+            )}
             <button type="button" class="btn" disabled={loadingMore} onClick={() => void load(items.length)}>
               {loadingMore ? "Loading…" : error ? "Retry" : "Load more"}
             </button>
@@ -451,7 +497,9 @@ function JobsBoard() {
             <p>Every job in this list is seen. {nextLine}</p>
           </div>
         ) : (
-          <p class="jobs-end-line num">That's all {list.total} job{list.total === 1 ? "" : "s"}.</p>
+          <p class="jobs-end-line num">
+            That's all {list.total} job{list.total === 1 ? "" : "s"}.
+          </p>
         )}
       </>
     );
@@ -462,14 +510,21 @@ function JobsBoard() {
   return (
     <Page title={title} class="jobs-page">
       <h1 class="vh">Jobs</h1>
-      <p class="vh" role="status">{loading ? "Updating jobs…" : ""}</p>
+      <p class="vh" role="status">
+        {loading ? "Updating jobs…" : ""}
+      </p>
       <div class={detailOpen ? "jobs detail-open" : "jobs"}>
         <section class="jobs-list" aria-label="Job list">
           <div class="jobs-list-in">
             <div class="jobs-controls">
               <div class="jobs-bar">
                 <KindSwitch kind={state.kind} onKind={(k: Kind) => setQuery({ kind: k, job: null })} />
-                <FiltersButton open={filtersOpen} count={filterCount} busy={loading && !!list} onClick={() => setFiltersOpen(!filtersOpen)} />
+                <FiltersButton
+                  open={filtersOpen}
+                  count={filterCount}
+                  busy={loading && !!list}
+                  onClick={() => setFiltersOpen(!filtersOpen)}
+                />
               </div>
               {wide && <SearchBox value={searchText} onInput={onSearch} />}
               {wide && filtersOpen && (
@@ -480,19 +535,33 @@ function JobsBoard() {
               {!wide && q && (
                 <p class="search-note">
                   Results for “{q}”
-                  <button type="button" class="linkbtn" onClick={() => { setSearchText(""); setQuery({ q: "", job: null }); }}>
+                  <button
+                    type="button"
+                    class="linkbtn"
+                    onClick={() => {
+                      setSearchText("");
+                      setQuery({ q: "", job: null });
+                    }}
+                  >
                     Clear search
                   </button>
                 </p>
               )}
             </div>
             {flash && (
-              <div class={flash.tone === "error" ? "flash error" : "flash"} role={flash.tone === "error" ? "alert" : "status"}>
+              <div
+                class={flash.tone === "error" ? "flash error" : "flash"}
+                role={flash.tone === "error" ? "alert" : "status"}
+              >
                 <span>{flash.text}</span>
                 {flash.undo && (
-                  <button type="button" class="linkbtn" onClick={flash.undo}>Undo</button>
+                  <button type="button" class="linkbtn" onClick={flash.undo}>
+                    Undo
+                  </button>
                 )}
-                <button type="button" class="linkbtn" onClick={() => showFlash(null)}>Dismiss</button>
+                <button type="button" class="linkbtn" onClick={() => showFlash(null)}>
+                  Dismiss
+                </button>
               </div>
             )}
             {body()}

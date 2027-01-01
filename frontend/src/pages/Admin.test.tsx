@@ -3,12 +3,67 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Me, MeContext } from "../me";
 import { Admin } from "./Admin";
 
-const ME: Me = { id: 1, email: "root@x.io", is_admin: true, status: "approved", residence_country: null, timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
-const user = (o: object) => ({ id: 2, email: "u@x.io", status: "approved", is_admin: false, residence_country: "PK", created_at: "2026-12-20T00:00:00Z", last_active_at: null, online: false, title_count: 1, location_count: 1, ...o });
-const BOARDS = { active: 9412, total: 9900, by_origin: { dataset: 9400, manual: 48, discovered: 452 }, dataset_checked_at: "2026-12-28T09:00:00+00:00", dataset_changed_at: "2026-12-05T09:00:00+00:00", dataset_stale: false };
+const ME: Me = {
+  id: 1,
+  email: "root@x.io",
+  is_admin: true,
+  status: "approved",
+  residence_country: null,
+  timezone: null,
+  min_yoe: null,
+  focus: "both",
+  citizenships: [],
+  next_run_at: null,
+  last_updated_at: null,
+};
+const user = (o: object) => ({
+  id: 2,
+  email: "u@x.io",
+  status: "approved",
+  is_admin: false,
+  residence_country: "PK",
+  created_at: "2026-12-20T00:00:00Z",
+  last_active_at: null,
+  online: false,
+  title_count: 1,
+  location_count: 1,
+  ...o,
+});
+const BOARDS = {
+  active: 9412,
+  total: 9900,
+  by_origin: { dataset: 9400, manual: 48, discovered: 452 },
+  dataset_checked_at: "2026-12-28T09:00:00+00:00",
+  dataset_changed_at: "2026-12-05T09:00:00+00:00",
+  dataset_stale: false,
+};
 const LABELS = { greenhouse: "Greenhouse", ashby: "Ashby", wwr: "We Work Remotely", hn: "Hacker News" };
-const STATS = { next_run_at: null, interval_hours: 48, spend_30d_usd: 0.41, runs_30d: 15, jobs_stored: 6812, boards: BOARDS, source_labels: LABELS };
-const run = (o: object) => ({ id: 10, trigger: "scheduled", status: "ok", queued_at: "2026-12-28T08:59:00Z", started_at: "2026-12-28T09:00:00Z", finished_at: null, duration_seconds: 4740, jobs_fetched: 241388, jobs_classified: 214, tokens_in: 512000, tokens_out: 48000, cost_usd: 0.071, details: null, error_summary: null, ...o });
+const STATS = {
+  next_run_at: null,
+  interval_hours: 48,
+  spend_30d_usd: 0.41,
+  runs_30d: 15,
+  jobs_stored: 6812,
+  boards: BOARDS,
+  source_labels: LABELS,
+};
+const run = (o: object) => ({
+  id: 10,
+  trigger: "scheduled",
+  status: "ok",
+  queued_at: "2026-12-28T08:59:00Z",
+  started_at: "2026-12-28T09:00:00Z",
+  finished_at: null,
+  duration_seconds: 4740,
+  jobs_fetched: 241388,
+  jobs_classified: 214,
+  tokens_in: 512000,
+  tokens_out: 48000,
+  cost_usd: 0.071,
+  details: null,
+  error_summary: null,
+  ...o,
+});
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 
 interface Opts {
@@ -56,7 +111,10 @@ afterEach(() => {
 test("pending users come first as a queue with Approve and Reject; approving moves them out", async () => {
   let approved = false;
   const fn = setup({
-    users: () => [user({ id: 2, email: "new@x.io", status: approved ? "approved" : "pending" }), user({ id: 3, email: "old@x.io" })],
+    users: () => [
+      user({ id: 2, email: "new@x.io", status: approved ? "approved" : "pending" }),
+      user({ id: 3, email: "old@x.io" }),
+    ],
     routes: (m, p) => {
       if (m === "POST" && p === "/api/admin/users/2/approve") {
         approved = true;
@@ -78,7 +136,13 @@ test("pending users come first as a queue with Approve and Reject; approving mov
 });
 
 test("countries read as names, never codes", async () => {
-  setup({ users: () => [user({ residence_country: "PK" }), user({ id: 3, email: "p@x.io", status: "pending", residence_country: "BD" }), user({ id: 4, email: "n@x.io", residence_country: null })] });
+  setup({
+    users: () => [
+      user({ residence_country: "PK" }),
+      user({ id: 3, email: "p@x.io", status: "pending", residence_country: "BD" }),
+      user({ id: 4, email: "n@x.io", residence_country: null }),
+    ],
+  });
   expect(await screen.findByText(/lives in Pakistan/)).toBeInTheDocument();
   expect(screen.getByText(/lives in Bangladesh/)).toBeInTheDocument();
   expect(screen.getByText(/no country set/)).toBeInTheDocument();
@@ -86,7 +150,12 @@ test("countries read as names, never codes", async () => {
 });
 
 test("own row has no more menu", async () => {
-  setup({ users: () => [user({ id: 1, email: "root@x.io", is_admin: true }), user({ id: 3, email: "bad@x.io", status: "rejected" })] });
+  setup({
+    users: () => [
+      user({ id: 1, email: "root@x.io", is_admin: true }),
+      user({ id: 3, email: "bad@x.io", status: "rejected" }),
+    ],
+  });
   await screen.findByText("bad@x.io");
   expect(screen.queryByRole("button", { name: "More actions for root@x.io" })).toBeNull();
   expect(screen.getByRole("button", { name: "More actions for bad@x.io" })).toBeInTheDocument();
@@ -131,22 +200,25 @@ test.each([
   ["pending", null, "Reject u@x.io", "Reject", "POST", "/api/admin/users/2/reject"],
   ["approved", "Suspend", null, "Suspend", "POST", "/api/admin/users/2/suspend"],
   ["rejected", "Delete", null, "Delete", "DELETE", "/api/admin/users/2"],
-])("%s user: %s%s asks for confirmation (cancel sends nothing, accept sends request)", async (status, menuItem, button, confirmLabel, method, path) => {
-  const fn = setup({ users: () => [user({ id: 2, status })] });
-  const open = async () => {
-    if (menuItem) {
-      fireEvent.click(await screen.findByRole("button", { name: "More actions for u@x.io" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: menuItem }));
-    } else fireEvent.click(await screen.findByRole("button", { name: button! }));
-    return screen.getByRole("dialog");
-  };
-  fireEvent.keyDown(await open(), { key: "Escape" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(sent(fn, path, method)).toBe(false);
-  fireEvent.click(within(await open()).getByRole("button", { name: confirmLabel }));
-  await waitFor(() => expect(sent(fn, path, method)).toBe(true));
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
+])(
+  "%s user: %s%s asks for confirmation (cancel sends nothing, accept sends request)",
+  async (status, menuItem, button, confirmLabel, method, path) => {
+    const fn = setup({ users: () => [user({ id: 2, status })] });
+    const open = async () => {
+      if (menuItem) {
+        fireEvent.click(await screen.findByRole("button", { name: "More actions for u@x.io" }));
+        fireEvent.click(screen.getByRole("menuitem", { name: menuItem }));
+      } else fireEvent.click(await screen.findByRole("button", { name: button! }));
+      return screen.getByRole("dialog");
+    };
+    fireEvent.keyDown(await open(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent(fn, path, method)).toBe(false);
+    fireEvent.click(within(await open()).getByRole("button", { name: confirmLabel }));
+    await waitFor(() => expect(sent(fn, path, method)).toBe(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("a failed user action shows the error in plain words", async () => {
   setup({
@@ -154,7 +226,9 @@ test("a failed user action shows the error in plain words", async () => {
     routes: (m) => (m === "POST" ? json({ detail: "boom" }, 500) : undefined),
   });
   fireEvent.click(await screen.findByRole("button", { name: "Approve u@x.io" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't approve u@x.io: something went wrong on the server");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't approve u@x.io: something went wrong on the server",
+  );
 });
 
 test("variants drawer: legend, chips, and a status only after Regenerate, per title", async () => {
@@ -163,7 +237,14 @@ test("variants drawer: legend, chips, and a status only after Regenerate, per ti
     routes: (m, p) =>
       p === "/api/admin/users/2/variants"
         ? json([
-            { title_id: 9, title: "Data Engineer", chips: [{ chip: "ETL Developer", origin: "llm" }, { chip: "Data Engineer", origin: "builtin" }] },
+            {
+              title_id: 9,
+              title: "Data Engineer",
+              chips: [
+                { chip: "ETL Developer", origin: "llm" },
+                { chip: "Data Engineer", origin: "builtin" },
+              ],
+            },
             { title_id: 8, title: "Analyst", chips: [] },
           ])
         : undefined,
@@ -182,7 +263,10 @@ test("variants drawer: legend, chips, and a status only after Regenerate, per ti
 });
 
 test("variants load failure shows an error", async () => {
-  setup({ users: () => [user({ id: 2 })], routes: (_m, p) => (p === "/api/admin/users/2/variants" ? json({}, 500) : undefined) });
+  setup({
+    users: () => [user({ id: 2 })],
+    routes: (_m, p) => (p === "/api/admin/users/2/variants" ? json({}, 500) : undefined),
+  });
   fireEvent.click(await screen.findByRole("button", { name: "Title variants" }));
   expect(await screen.findByText("Couldn't load variants.")).toBeInTheDocument();
 });
@@ -196,7 +280,8 @@ test("regenerate survives a failed reload", async () => {
         posted = true;
         return new Response(null, { status: 204 });
       }
-      if (p === "/api/admin/users/2/variants") return posted ? json({}, 500) : json([{ title_id: 9, title: "Data Engineer", chips: [] }]);
+      if (p === "/api/admin/users/2/variants")
+        return posted ? json({}, 500) : json([{ title_id: 9, title: "Data Engineer", chips: [] }]);
     },
   });
   fireEvent.click(await screen.findByRole("button", { name: "Title variants" }));
@@ -206,7 +291,12 @@ test("regenerate survives a failed reload", async () => {
 });
 
 test("registered shows a plain date and last active reads in words", async () => {
-  setup({ users: () => [user({ created_at: "2026-12-20T10:00:00Z", last_active_at: null }), user({ id: 3, email: "o@x.io", online: true })] });
+  setup({
+    users: () => [
+      user({ created_at: "2026-12-20T10:00:00Z", last_active_at: null }),
+      user({ id: 3, email: "o@x.io", online: true }),
+    ],
+  });
   expect(await screen.findAllByText("Dec 20, 2026")).toHaveLength(2);
   expect(screen.getByText("Never active")).toBeInTheDocument();
   // a filled dot like the other status words, not the hollow "in progress" ring
@@ -332,7 +422,13 @@ test("last run: a run with fetch errors is not just OK; the errors are listed by
   setup({
     runs: () => [
       run({ id: 12, status: "running", cost_usd: null }),
-      run({ id: 11, details: { funnel: { new_user_rows: 57 }, sources: { greenhouse: { errors: 220, rate_limited: 210 }, wwr: { errors: 9 }, hn: { errors: 0 } } } }),
+      run({
+        id: 11,
+        details: {
+          funnel: { new_user_rows: 57 },
+          sources: { greenhouse: { errors: 220, rate_limited: 210 }, wwr: { errors: 9 }, hn: { errors: 0 } },
+        },
+      }),
     ],
   });
   await openRuns();
@@ -366,14 +462,27 @@ test("last run: five or more runs show bars, each labelled with its date and val
   setup({
     runs: () =>
       costs
-        .map((c, i) => run({ id: i + 1, started_at: `2026-12-${20 + 2 * i}T09:00:00Z`, cost_usd: c, details: { funnel: { new_user_rows: 10 + i } } }))
+        .map((c, i) =>
+          run({
+            id: i + 1,
+            started_at: `2026-12-${20 + 2 * i}T09:00:00Z`,
+            cost_usd: c,
+            details: { funnel: { new_user_rows: 10 + i } },
+          }),
+        )
         .reverse(),
   });
   await openRuns();
   expect(await screen.findByText("Last 5 runs")).toBeInTheDocument();
   const cost = within(screen.getByRole("list", { name: "Cost per run, oldest to newest" }));
   const items = cost.getAllByRole("listitem");
-  expect(items.map((li) => li.textContent)).toEqual(["$0.001Dec 20", "$0.050Dec 22", "$0.060Dec 24", "$0.040Dec 26", "$0.071Dec 28"]);
+  expect(items.map((li) => li.textContent)).toEqual([
+    "$0.001Dec 20",
+    "$0.050Dec 22",
+    "$0.060Dec 24",
+    "$0.040Dec 26",
+    "$0.071Dec 28",
+  ]);
   expect(items[4]).toHaveClass("last");
   const heights = items.map((li) => parseFloat((li.querySelector(".trend-bar") as HTMLElement).style.height));
   expect(Math.min(...heights)).toBe(4);
@@ -400,9 +509,29 @@ test("expanding a run shows a true funnel with side counters and the per-source 
     runs: () => [
       run({
         details: {
-          funnel: { fetched: 241388, unchanged: 240267, new_or_changed: 1121, title_match: 402, retried: 12, gate_passed: 230, classified: 214, dup_reused: 16, new_user_rows: 57, users_with_new: 3 },
+          funnel: {
+            fetched: 241388,
+            unchanged: 240267,
+            new_or_changed: 1121,
+            title_match: 402,
+            retried: 12,
+            gate_passed: 230,
+            classified: 214,
+            dup_reused: 16,
+            new_user_rows: 57,
+            users_with_new: 3,
+          },
           sources: {
-            greenhouse: { fetched: 162904, new_or_changed: 1121, matched: 402, errors: 38, rate_limited: 30, seconds: 490, described: 1234, describe_errors: 5 },
+            greenhouse: {
+              fetched: 162904,
+              new_or_changed: 1121,
+              matched: 402,
+              errors: 38,
+              rate_limited: 30,
+              seconds: 490,
+              described: 1234,
+              describe_errors: 5,
+            },
             wwr: { fetched: 50, new_or_changed: 1, matched: 0, errors: 0, rate_limited: 0, seconds: 3 },
           },
         },
@@ -415,7 +544,14 @@ test("expanding a run shows a true funnel with side counters and the per-source 
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   const d = within(document.getElementById("run-10-detail")!);
   const steps = within(d.getByRole("list", { name: "Funnel" })).getAllByRole("listitem");
-  expect(steps.map((s) => s.querySelector("span")!.textContent)).toEqual(["fetched", "new or changed", "title match", "passed keyword gate", "classified", "new for users"]);
+  expect(steps.map((s) => s.querySelector("span")!.textContent)).toEqual([
+    "fetched",
+    "new or changed",
+    "title match",
+    "passed keyword gate",
+    "classified",
+    "new for users",
+  ]);
   expect(d.getByText("240,267 unchanged, skipped")).toBeInTheDocument();
   expect(d.getByText("+12 retried from earlier runs")).toBeInTheDocument();
   expect(d.getByText("16 duplicates reused")).toBeInTheDocument();
@@ -434,21 +570,36 @@ test("expanding a run shows a true funnel with side counters and the per-source 
 test("company boards sit on a sub-line with active, discovered and the dataset change date", async () => {
   setup();
   await openRuns();
-  const line = (await screen.findByText("Company boards", { selector: ".boards-stat .caps" })).closest("p") as HTMLElement;
+  const line = (await screen.findByText("Company boards", { selector: ".boards-stat .caps" })).closest(
+    "p",
+  ) as HTMLElement;
   expect(line).toHaveTextContent("Company boards 9,412 active · 452 discovered · dataset changed Dec 5");
   expect(screen.queryByRole("note")).toBeNull();
   expect(screen.getByText(/\$0\.41 over 15 runs · 6,812 jobs stored/)).toBeInTheDocument();
 });
 
 test("company boards warn when the dataset has not changed for 90+ days", async () => {
-  setup({ stats: { ...STATS, boards: { ...BOARDS, dataset_stale: true, dataset_changed_at: "2026-09-01T00:00:00+00:00" } } });
+  setup({
+    stats: { ...STATS, boards: { ...BOARDS, dataset_stale: true, dataset_changed_at: "2026-09-01T00:00:00+00:00" } },
+  });
   await openRuns();
   expect(await screen.findByText(/dataset changed Sep 1/)).toBeInTheDocument();
   expect(screen.getByRole("note")).toHaveTextContent(/hasn't changed in 90\+ days/);
 });
 
 test("company boards warn when the dataset was never imported", async () => {
-  setup({ stats: { ...STATS, boards: { ...BOARDS, dataset_stale: true, dataset_changed_at: null, active: 0, by_origin: { dataset: 0, manual: 0, discovered: 0 } } } });
+  setup({
+    stats: {
+      ...STATS,
+      boards: {
+        ...BOARDS,
+        dataset_stale: true,
+        dataset_changed_at: null,
+        active: 0,
+        by_origin: { dataset: 0, manual: 0, discovered: 0 },
+      },
+    },
+  });
   await openRuns();
   expect(await screen.findByText(/0 active · 0 discovered · dataset not imported yet/)).toBeInTheDocument();
   expect(screen.getByRole("note")).toHaveTextContent(/hasn't been imported yet/);
@@ -458,7 +609,9 @@ test("stats without boards or labels (older server) still render", async () => {
   const { boards: _b, source_labels: _l, ...old } = STATS;
   setup({ stats: old, runs: () => [run({ details: { sources: { greenhouse: { fetched: 1 } } } })] });
   await openRuns();
-  const line = (await screen.findByText("Company boards", { selector: ".boards-stat .caps" })).closest("p") as HTMLElement;
+  const line = (await screen.findByText("Company boards", { selector: ".boards-stat .caps" })).closest(
+    "p",
+  ) as HTMLElement;
   expect(line).toHaveTextContent("Company boards —");
   fireEvent.click(screen.getByRole("button", { name: "Details of run 10" }));
   expect(screen.getByRole("rowheader", { name: "greenhouse" })).toBeInTheDocument();
@@ -483,7 +636,13 @@ test("expanded run shows the company boards outcome", async () => {
 test("expanded run shows the LLM breakdown; older runs without it show nothing extra", async () => {
   setup({
     runs: () => [
-      run({ id: 10, details: { funnel: { fetched: 5 }, llm: { calls: 1203, tokens_reasoning: 0, tokens_cached: 0, providers: { PrimaLabs: 13, Baidu: 1190 } } } }),
+      run({
+        id: 10,
+        details: {
+          funnel: { fetched: 5 },
+          llm: { calls: 1203, tokens_reasoning: 0, tokens_cached: 0, providers: { PrimaLabs: 13, Baidu: 1190 } },
+        },
+      }),
       run({ id: 11, details: { funnel: { fetched: 5 } } }),
       run({ id: 12, details: { llm: { calls: 0, tokens_reasoning: 0, tokens_cached: 0, providers: {} } } }),
     ],
@@ -491,9 +650,13 @@ test("expanded run shows the LLM breakdown; older runs without it show nothing e
   await openRuns();
   for (const id of [10, 11, 12]) fireEvent.click(await screen.findByRole("button", { name: `Details of run ${id}` }));
   const [withLlm, old, none] = [10, 11, 12].map((id) => document.getElementById(`run-${id}-detail`)!);
-  expect(within(withLlm).getByText("LLM").nextElementSibling).toHaveTextContent("1,203 calls · 0 reasoning · 0 cached tokens · Baidu 1,190, PrimaLabs 13");
+  expect(within(withLlm).getByText("LLM").nextElementSibling).toHaveTextContent(
+    "1,203 calls · 0 reasoning · 0 cached tokens · Baidu 1,190, PrimaLabs 13",
+  );
   expect(within(old).queryByText("LLM")).toBeNull();
-  expect(within(none).getByText("LLM").nextElementSibling).toHaveTextContent(/^0 calls · 0 reasoning · 0 cached tokens$/);
+  expect(within(none).getByText("LLM").nextElementSibling).toHaveTextContent(
+    /^0 calls · 0 reasoning · 0 cached tokens$/,
+  );
   expect(within(none).queryByText("No details recorded for this run.")).toBeNull();
 });
 
@@ -548,7 +711,12 @@ test("admin sits in the shared page container and sets the document title", asyn
 });
 
 test("the top bar's pending count is refreshed when this list disagrees with it", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : [])));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : []),
+    ),
+  );
   const refresh = vi.fn(async () => {});
   render(
     <MeContext.Provider value={{ me: { ...ME, pending_approvals: 2 }, refresh, logout: async () => {} }}>
@@ -560,7 +728,12 @@ test("the top bar's pending count is refreshed when this list disagrees with it"
 });
 
 test("no refresh when the pending counts agree", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : [])));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      json(path === "/api/admin/users" ? [user({ status: "pending" })] : path === "/api/admin/stats" ? STATS : []),
+    ),
+  );
   const refresh = vi.fn(async () => {});
   render(
     <MeContext.Provider value={{ me: { ...ME, pending_approvals: 1 }, refresh, logout: async () => {} }}>

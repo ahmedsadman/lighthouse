@@ -2,9 +2,20 @@ import { describe, expect, test } from "vitest";
 import { Run, costText, funnelSteps, runHealth, runProblems, sourceName, trendRuns } from "./runs";
 
 const run = (o: Partial<Run> = {}): Run => ({
-  id: 10, trigger: "scheduled", status: "ok", queued_at: "2026-12-28T08:59:00Z", started_at: "2026-12-28T09:00:00Z",
-  duration_seconds: 4740, jobs_fetched: 241388, jobs_classified: 214, tokens_in: 512000, tokens_out: 48000,
-  cost_usd: 0.071, details: null, error_summary: null, ...o,
+  id: 10,
+  trigger: "scheduled",
+  status: "ok",
+  queued_at: "2026-12-28T08:59:00Z",
+  started_at: "2026-12-28T09:00:00Z",
+  duration_seconds: 4740,
+  jobs_fetched: 241388,
+  jobs_classified: 214,
+  tokens_in: 512000,
+  tokens_out: 48000,
+  cost_usd: 0.071,
+  details: null,
+  error_summary: null,
+  ...o,
 });
 const LABELS = { greenhouse: "Greenhouse", lever: "Lever", hn: "Hacker News" };
 
@@ -69,7 +80,18 @@ test("cost reads in dollars with enough digits for small runs", () => {
 
 describe("funnel", () => {
   test("main stages in order with side counters where they apply", () => {
-    const f = { fetched: 241388, unchanged: 240267, new_or_changed: 1121, title_match: 402, retried: 12, gate_passed: 230, classified: 214, dup_reused: 16, new_user_rows: 57, users_with_new: 3 };
+    const f = {
+      fetched: 241388,
+      unchanged: 240267,
+      new_or_changed: 1121,
+      title_match: 402,
+      retried: 12,
+      gate_passed: 230,
+      classified: 214,
+      dup_reused: 16,
+      new_user_rows: 57,
+      users_with_new: 3,
+    };
     expect(funnelSteps(f)).toEqual([
       { key: "fetched", label: "fetched", value: 241388, side: null },
       { key: "new_or_changed", label: "new or changed", value: 1121, side: "240,267 unchanged, skipped" },
@@ -96,5 +118,9 @@ test("trend: finished runs, oldest first, at most n", () => {
     run({ id: 2, status: "partial", cost_usd: 0.05 }),
     run({ id: 1, cost_usd: 0.06 }),
   ];
-  expect(trendRuns(runs, 3).map((r) => [r.id, r.cost, r.newJobs])).toEqual([[2, 0.05, null], [3, 0, null], [4, 0.08, 9]]);
+  expect(trendRuns(runs, 3).map((r) => [r.id, r.cost, r.newJobs])).toEqual([
+    [2, 0.05, null],
+    [3, 0, null],
+    [4, 0.08, 9],
+  ]);
 });

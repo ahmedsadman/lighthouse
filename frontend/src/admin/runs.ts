@@ -145,7 +145,12 @@ export function funnelSteps(f: Record<string, number> | undefined): FunnelStep[]
     classified: f.dup_reused ? `${plural(f.dup_reused, "duplicate")} reused` : null,
     new_user_rows: f.users_with_new != null ? `for ${plural(f.users_with_new, "user")}` : null,
   };
-  return STAGES.filter(([k]) => f[k] != null).map(([key, label]) => ({ key, label, value: f[key], side: side[key] ?? null }));
+  return STAGES.filter(([k]) => f[k] != null).map(([key, label]) => ({
+    key,
+    label,
+    value: f[key],
+    side: side[key] ?? null,
+  }));
 }
 
 export interface TrendPoint {
@@ -162,5 +167,10 @@ export function trendRuns(runs: Run[], n = 8): TrendPoint[] {
     .filter((r) => r.status === "ok" || r.status === "partial" || r.status === "failed")
     .slice(0, n)
     .reverse()
-    .map((r) => ({ id: r.id, when: r.started_at, cost: r.cost_usd, newJobs: r.details?.funnel?.new_user_rows ?? null }));
+    .map((r) => ({
+      id: r.id,
+      when: r.started_at,
+      cost: r.cost_usd,
+      newJobs: r.details?.funnel?.new_user_rows ?? null,
+    }));
 }

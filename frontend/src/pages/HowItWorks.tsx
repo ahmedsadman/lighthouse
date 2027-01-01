@@ -49,12 +49,12 @@ export function HowItWorks() {
             can't fit you are dropped; when in doubt, they're kept.
           </li>
           <li>
-            <b>An AI model reads the posting.</b> It notes whether the job offers relocation support or visa sponsorship,
-            whether it can be done remotely and from where, and any work permit it asks for.
+            <b>An AI model reads the posting.</b> It notes whether the job offers relocation support or visa
+            sponsorship, whether it can be done remotely and from where, and any work permit it asks for.
           </li>
           <li>
-            <b>Matched to you.</b> Those answers are checked against your citizenship, where you live and the places you'd
-            move to. When the posting doesn't say, the job is shown with what's unknown, not hidden.
+            <b>Matched to you.</b> Those answers are checked against your citizenship, where you live and the places
+            you'd move to. When the posting doesn't say, the job is shown with what's unknown, not hidden.
           </li>
         </ol>
       </section>
@@ -69,13 +69,16 @@ export function HowItWorks() {
           </div>
           <div>
             <dt class="v-reloc">Relocation support</dt>
-            <dd>The employer helps you move, for a job in a place you'd move to. The posting doesn't promise visa sponsorship.</dd>
+            <dd>
+              The employer helps you move, for a job in a place you'd move to. The posting doesn't promise visa
+              sponsorship.
+            </dd>
           </div>
           <div>
             <dt class="v-remote">Remote · open to {home ?? "your country"}</dt>
             <dd>
-              Remote, and the posting allows working from where you live. Long lists read as a count, such as
-              “Remote · 42 countries incl. {home ?? "Bangladesh"}”.
+              Remote, and the posting allows working from where you live. Long lists read as a count, such as “Remote ·
+              42 countries incl. {home ?? "Bangladesh"}”.
             </dd>
           </div>
           <div>
@@ -84,14 +87,19 @@ export function HowItWorks() {
           </div>
           <div>
             <dt class="v-unknown">Remote · where not stated</dt>
-            <dd>Remote, but the posting doesn't say where you can work from. Shown so you don't miss it; check before you apply.</dd>
+            <dd>
+              Remote, but the posting doesn't say where you can work from. Shown so you don't miss it; check before you
+              apply.
+            </dd>
           </div>
           <div>
             <dt class="v-unknown">Remote · some countries only</dt>
             <dd>Open to some countries only, and Lighthouse doesn't know where you live yet. Add it in Settings.</dd>
           </div>
         </dl>
-        <p class="how-note">A job's details show the sentence from the posting that the verdict is based on, when there is one.</p>
+        <p class="how-note">
+          A job's details show the sentence from the posting that the verdict is based on, when there is one.
+        </p>
       </section>
 
       <section aria-labelledby="how-new">
@@ -115,19 +123,30 @@ export function HowItWorks() {
       <section aria-labelledby="how-sources">
         <h2 id="how-sources">Sources</h2>
         <p>
-          Company job boards on Greenhouse, Ashby and Lever, plus Arbeitnow, Hacker News (“Who is hiring”), We Work Remotely
-          and Himalayas for remote roles.
+          Company job boards on Greenhouse, Ashby and Lever, plus Arbeitnow, Hacker News (“Who is hiring”), We Work
+          Remotely and Himalayas for remote roles.
         </p>
         <ul class="how-credits">
           <li>
-            Remote jobs data from Himalayas (<a href="https://himalayas.app" {...ext}>himalayas.app</a>)
+            Remote jobs data from Himalayas (
+            <a href="https://himalayas.app" {...ext}>
+              himalayas.app
+            </a>
+            )
           </li>
           <li>
             Company job-board list from{" "}
-            <a href="https://github.com/storesignalhq/ats-job-boards" {...ext}>storesignalhq/ats-job-boards</a> (CC BY 4.0)
+            <a href="https://github.com/storesignalhq/ats-job-boards" {...ext}>
+              storesignalhq/ats-job-boards
+            </a>{" "}
+            (CC BY 4.0)
           </li>
           <li>
-            City names from <a href="https://www.geonames.org/" {...ext}>GeoNames</a> (CC BY 4.0)
+            City names from{" "}
+            <a href="https://www.geonames.org/" {...ext}>
+              GeoNames
+            </a>{" "}
+            (CC BY 4.0)
           </li>
         </ul>
       </section>

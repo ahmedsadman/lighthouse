@@ -14,7 +14,8 @@ export function formatPosted(iso: string | null, now = Date.now()): string {
   if (!iso) return "—";
   const t = new Date(iso);
   if (Number.isNaN(t.getTime())) return "";
-  if (now - t.getTime() > 7 * 24 * 3600000) return t.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (now - t.getTime() > 7 * 24 * 3600000)
+    return t.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   return relativeAgo(iso, now);
 }
 
@@ -22,19 +23,29 @@ export function formatPosted(iso: string | null, now = Date.now()): string {
 export function formatStamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 
 /** "Dec 5" (UTC); "" when invalid. */
 export function formatDay(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 /** "Dec 20, 2026" (UTC); "" when invalid. */
 export function formatDate(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
 /** Whole hours from `now` until `iso`, at least `min` (NaN when invalid). */
@@ -45,9 +56,14 @@ export function hoursUntil(iso: string, now = Date.now(), min = 1): number {
 /** The shared run status for the top bar: ["Updated 14h ago", "next in 32h"]; parts are left out when unknown. */
 export function runStatus(lastIso: string | null, nextIso: string | null, now = Date.now()): string[] {
   const valid = (iso: string | null): iso is string => !!iso && !Number.isNaN(new Date(iso).getTime());
-  const next = valid(nextIso) ? (new Date(nextIso).getTime() - now < 3600000 ? "<1h" : `${hoursUntil(nextIso, now)}h`) : null;
+  const next = valid(nextIso)
+    ? new Date(nextIso).getTime() - now < 3600000
+      ? "<1h"
+      : `${hoursUntil(nextIso, now)}h`
+    : null;
   if (!valid(lastIso)) return next ? [`Next update in ${next}`] : [];
-  const updated = now - new Date(lastIso).getTime() < 60000 ? "Updated just now" : `Updated ${relativeAgo(lastIso, now)}`;
+  const updated =
+    now - new Date(lastIso).getTime() < 60000 ? "Updated just now" : `Updated ${relativeAgo(lastIso, now)}`;
   return next ? [updated, `next in ${next}`] : [updated];
 }
 

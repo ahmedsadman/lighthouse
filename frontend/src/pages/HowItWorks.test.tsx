@@ -4,8 +4,17 @@ import { MeContext, type Me } from "../me";
 import { HowItWorks } from "./HowItWorks";
 
 const ME: Me = {
-  id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: "BD", timezone: null, min_yoe: null,
-  focus: "both", citizenships: ["BD"], next_run_at: null, last_updated_at: null,
+  id: 1,
+  email: "a@b.co",
+  is_admin: false,
+  status: "approved",
+  residence_country: "BD",
+  timezone: null,
+  min_yoe: null,
+  focus: "both",
+  citizenships: ["BD"],
+  next_run_at: null,
+  last_updated_at: null,
 };
 
 function renderAs(me: Me | null) {
@@ -22,7 +31,14 @@ test("explains the cadence, the checking steps, new vs seen, the focus and the s
   renderAs(null);
   expect(screen.getByRole("heading", { level: 1, name: "How Lighthouse works" })).toBeInTheDocument();
   const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-  expect(headings).toEqual(["When new jobs arrive", "How each job is checked", "Reading the verdicts", "New and seen", "Your focus", "Sources"]);
+  expect(headings).toEqual([
+    "When new jobs arrive",
+    "How each job is checked",
+    "Reading the verdicts",
+    "New and seen",
+    "Your focus",
+    "Sources",
+  ]);
   expect(screen.getByText(/One shared run every 48 hours/)).toBeInTheDocument();
   expect(screen.getByText(/An AI model reads the posting/)).toBeInTheDocument();
   expect(screen.getByText(/shown with what's unknown, not hidden/)).toBeInTheDocument();
@@ -52,7 +68,11 @@ test("the verdict legend uses the verdict colours and the Jobs wording", () => {
 
 test("signed in: the legend names where you live and the run status is shown", () => {
   const now = Date.now();
-  renderAs({ ...ME, last_updated_at: new Date(now - 14 * 3600000 - 60000).toISOString(), next_run_at: new Date(now + 32 * 3600000 + 60000).toISOString() });
+  renderAs({
+    ...ME,
+    last_updated_at: new Date(now - 14 * 3600000 - 60000).toISOString(),
+    next_run_at: new Date(now + 32 * 3600000 + 60000).toISOString(),
+  });
   expect(screen.getByText("Remote · open to Bangladesh")).toHaveClass("v-remote");
   expect(screen.getByText("Updated 14h ago · next in 32h.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");

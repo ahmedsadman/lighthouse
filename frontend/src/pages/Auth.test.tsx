@@ -11,7 +11,9 @@ function mockFetch(handler: Handler) {
   const fn = vi.fn(async (path: string, init?: RequestInit) => {
     const res = handler(init?.method ?? "GET", path, init?.body ? JSON.parse(String(init.body)) : undefined);
     if (res === "network") throw new TypeError("Failed to fetch");
-    return new Response(res.status === 204 || res.body === undefined ? null : JSON.stringify(res.body), { status: res.status });
+    return new Response(res.status === 204 || res.body === undefined ? null : JSON.stringify(res.body), {
+      status: res.status,
+    });
   });
   vi.stubGlobal("fetch", fn);
   return fn;
@@ -43,7 +45,9 @@ test("login says what Lighthouse is", async () => {
   await screen.findByRole("heading", { name: "Log in" });
   const main = screen.getByRole("main");
   expect(main).toHaveTextContent("Lighthouse");
-  expect(main).toHaveTextContent("Finds jobs abroad with visa or relocation support, and remote jobs open to where you live.");
+  expect(main).toHaveTextContent(
+    "Finds jobs abroad with visa or relocation support, and remote jobs open to where you live.",
+  );
   expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/register");
   expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/how-it-works");
   expect(screen.queryByText(/session expired/)).toBeNull();
@@ -56,7 +60,9 @@ test("login: empty fields get errors under them and nothing is sent", async () =
   fireEvent.click(await screen.findByRole("button", { name: "Log in" }));
   const email = screen.getByLabelText("Email");
   expect(email).toHaveAttribute("aria-invalid", "true");
-  expect(document.getElementById(email.getAttribute("aria-describedby")!.split(" ").pop()!)).toHaveTextContent("Enter your email.");
+  expect(document.getElementById(email.getAttribute("aria-describedby")!.split(" ").pop()!)).toHaveTextContent(
+    "Enter your email.",
+  );
   expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
   expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Enter your email.", "Enter your password."]);
   expect(document.activeElement).toBe(email);
@@ -74,7 +80,9 @@ test("login: a connection failure says so plainly", async () => {
 
 test("login: too many attempts shows the server's words", async () => {
   anon((method, path) =>
-    (method === "POST" && path === "/api/auth/login" ? { status: 429, body: { detail: "Too many attempts, try again later" } } : undefined),
+    method === "POST" && path === "/api/auth/login"
+      ? { status: 429, body: { detail: "Too many attempts, try again later" } }
+      : undefined,
   );
   render(<App />);
   fireEvent.input(await screen.findByLabelText("Email"), { target: { value: "a@b.co" } });
@@ -98,7 +106,9 @@ test("register says what Lighthouse is, that accounts are approved, and the pass
   render(<App />);
   await screen.findByRole("heading", { name: "Create account" });
   const main = screen.getByRole("main");
-  expect(main).toHaveTextContent("Finds jobs abroad with visa or relocation support, and remote jobs open to where you live.");
+  expect(main).toHaveTextContent(
+    "Finds jobs abroad with visa or relocation support, and remote jobs open to where you live.",
+  );
   expect(main).toHaveTextContent("New accounts are approved by the admin before you can see jobs.");
   const password = screen.getByLabelText("Password");
   const hint = document.getElementById(password.getAttribute("aria-describedby")!.split(" ")[0])!;
@@ -148,7 +158,9 @@ test("register: submit with problems sends nothing and focuses the first one", a
 test("register: an email already in use is reported under the email field", async () => {
   history.replaceState({}, "", "/register");
   anon((method, path) =>
-    (method === "POST" && path === "/api/auth/register" ? { status: 409, body: { detail: "Email already registered" } } : undefined),
+    method === "POST" && path === "/api/auth/register"
+      ? { status: 409, body: { detail: "Email already registered" } }
+      : undefined,
   );
   render(<App />);
   fireEvent.input(await screen.findByLabelText("Email"), { target: { value: "x@y.co" } });

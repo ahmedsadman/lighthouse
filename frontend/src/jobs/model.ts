@@ -112,7 +112,8 @@ const MODES: Record<string, string> = { onsite: "On-site", hybrid: "Hybrid", rem
 export function whereLine(locations: Place[], workMode: string | null): string {
   const parts: string[] = [];
   if (locations.length > 3 && locations.every((p) => !p.city)) parts.push(`${locations.length} countries`);
-  else if (locations.length) parts.push(placeName(locations[0]) + (locations.length > 1 ? ` +${locations.length - 1} more` : ""));
+  else if (locations.length)
+    parts.push(placeName(locations[0]) + (locations.length > 1 ? ` +${locations.length - 1} more` : ""));
   if (workMode && MODES[workMode]) parts.push(MODES[workMode]);
   return parts.join(" · ");
 }
@@ -144,9 +145,19 @@ export function verdict(job: JobRow, residence: string | null): Verdict {
 }
 
 const REGIONS: Record<string, string> = {
-  europe: "Europe", eu: "EU", eea: "EEA", schengen: "Schengen area", emea: "EMEA", americas: "Americas",
-  north_america: "North America", latin_america: "Latin America", apac: "APAC", asia: "Asia",
-  middle_east: "Middle East", africa: "Africa", oceania: "Oceania",
+  europe: "Europe",
+  eu: "EU",
+  eea: "EEA",
+  schengen: "Schengen area",
+  emea: "EMEA",
+  americas: "Americas",
+  north_america: "North America",
+  latin_america: "Latin America",
+  apac: "APAC",
+  asia: "Asia",
+  middle_east: "Middle East",
+  africa: "Africa",
+  oceania: "Oceania",
 };
 
 function utc(n: number): string {
@@ -163,12 +174,20 @@ export function remoteScopeText(type: string | null, values: unknown[]): string 
     case "worldwide":
       return "Anywhere in the world";
     case "countries":
-      return values.filter((v): v is string => typeof v === "string").map((c) => countryName(c)).join(" · ");
+      return values
+        .filter((v): v is string => typeof v === "string")
+        .map((c) => countryName(c))
+        .join(" · ");
     case "regions":
-      return values.filter((v): v is string => typeof v === "string").map((r) => REGIONS[r] ?? r).join(" · ");
+      return values
+        .filter((v): v is string => typeof v === "string")
+        .map((r) => REGIONS[r] ?? r)
+        .join(" · ");
     case "timezones":
       return values
-        .filter((v): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number"))
+        .filter(
+          (v): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number"),
+        )
         .map(([lo, hi]) => (lo === hi ? utc(lo) : `${utc(lo)} to ${utc(hi)}`))
         .join(" · ");
     case "unspecified":

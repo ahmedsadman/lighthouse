@@ -33,7 +33,9 @@ export function JobEntry({ job, residence, selected, href, onSelect }: EntryProp
           onSelect(job);
         }}
       >
-        <span class="job-mark" aria-hidden="true">{job.new && <span class="new-dot" />}</span>
+        <span class="job-mark" aria-hidden="true">
+          {job.new && <span class="new-dot" />}
+        </span>
         <span class="job-title">
           {job.new && <span class="vh">New: </span>}
           <span class="t">{job.title}</span> <span class="co">{job.company}</span>

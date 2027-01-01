@@ -48,8 +48,13 @@ export function LinkLabel({ link }: { link: NavLink }) {
       {link.label}
       {n > 0 && (
         <>
-          <span class="num" aria-hidden="true"> · {n}</span>
-          <span class="vh">, {n} pending approval{n === 1 ? "" : "s"}</span>
+          <span class="num" aria-hidden="true">
+            {" "}
+            · {n}
+          </span>
+          <span class="vh">
+            , {n} pending approval{n === 1 ? "" : "s"}
+          </span>
         </>
       )}
     </span>

@@ -40,7 +40,15 @@ export function Admin() {
   function onKeyDown(e: KeyboardEvent) {
     const at = TABS.indexOf(tab);
     const to =
-      e.key === "ArrowRight" ? TABS[(at + 1) % TABS.length] : e.key === "ArrowLeft" ? TABS[(at - 1 + TABS.length) % TABS.length] : e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : null;
+      e.key === "ArrowRight"
+        ? TABS[(at + 1) % TABS.length]
+        : e.key === "ArrowLeft"
+          ? TABS[(at - 1 + TABS.length) % TABS.length]
+          : e.key === "Home"
+            ? TABS[0]
+            : e.key === "End"
+              ? TABS[TABS.length - 1]
+              : null;
     if (!to) return;
     e.preventDefault();
     select(to, true);
@@ -64,9 +72,7 @@ export function Admin() {
     <Page title="Admin" class="admin">
       <h1>Admin</h1>
       <div class="tabs" role="tablist" aria-label="Admin sections" onKeyDown={onKeyDown}>
-        <button {...tabProps("users")}>
-          Users{pending > 0 && <span class="num"> · {pending} pending</span>}
-        </button>
+        <button {...tabProps("users")}>Users{pending > 0 && <span class="num"> · {pending} pending</span>}</button>
         <button {...tabProps("runs")}>Runs</button>
       </div>
       <div role="tabpanel" id="panel-users" aria-labelledby="tab-users" hidden={tab !== "users"}>

@@ -16,11 +16,31 @@ import {
 
 function row(over: Partial<JobRow> = {}): JobRow {
   return {
-    id: 1, url: "https://x.test/1", posted_at: null, posted_at_approx: false, title: "Engineer", extra_roles: 0,
-    company: "Acme", location: "", match_kind: "relocation", badge: "relocation", remote_label: null,
-    requirements: [], yoe_min: null, yoe_max: null, source: "greenhouse", source_label: "Greenhouse",
-    viewed: false, closed: false, new: false, place: null, locations_count: 0, work_mode: null,
-    remote_scope_type: null, remote_scope_count: 0, ...over,
+    id: 1,
+    url: "https://x.test/1",
+    posted_at: null,
+    posted_at_approx: false,
+    title: "Engineer",
+    extra_roles: 0,
+    company: "Acme",
+    location: "",
+    match_kind: "relocation",
+    badge: "relocation",
+    remote_label: null,
+    requirements: [],
+    yoe_min: null,
+    yoe_max: null,
+    source: "greenhouse",
+    source_label: "Greenhouse",
+    viewed: false,
+    closed: false,
+    new: false,
+    place: null,
+    locations_count: 0,
+    work_mode: null,
+    remote_scope_type: null,
+    remote_scope_count: 0,
+    ...over,
   };
 }
 
@@ -60,22 +80,46 @@ describe("verdict", () => {
   });
 
   test("remote in your region names the residence", () => {
-    const r = row({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 2 });
+    const r = row({
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "countries",
+      remote_scope_count: 2,
+    });
     expect(verdict(r, "BD")).toEqual({ kind: "remote", text: "Remote · open to Bangladesh" });
   });
 
   test("remote in a long country list counts the countries", () => {
-    const r = row({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 42 });
+    const r = row({
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "countries",
+      remote_scope_count: 42,
+    });
     expect(verdict(r, "BD")).toEqual({ kind: "remote", text: "Remote · 42 countries incl. Bangladesh" });
   });
 
   test("remote in your region by region or time zone", () => {
-    const r = row({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "regions", remote_scope_count: 5 });
+    const r = row({
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "regions",
+      remote_scope_count: 5,
+    });
     expect(verdict(r, "DE").text).toBe("Remote · open to Germany");
   });
 
   test("remote in your region without a residence is not a verdict", () => {
-    const r = row({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 3 });
+    const r = row({
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "countries",
+      remote_scope_count: 3,
+    });
     expect(verdict(r, null)).toEqual({ kind: "unknown", text: "Remote · some countries only" });
   });
 
@@ -107,12 +151,16 @@ test("where line: company, first location and work mode", () => {
   expect(whereLine([], null)).toBe("");
 });
 
-
 test("remote scope text", () => {
   expect(remoteScopeText("worldwide", [])).toBe("Anywhere in the world");
   expect(remoteScopeText("countries", ["DE", "FR"])).toBe("Germany · France");
   expect(remoteScopeText("regions", ["europe", "north_america", "emea"])).toBe("Europe · North America · EMEA");
-  expect(remoteScopeText("timezones", [[-5, 3], [1, 1]])).toBe("UTC−5 to UTC+3 · UTC+1");
+  expect(
+    remoteScopeText("timezones", [
+      [-5, 3],
+      [1, 1],
+    ]),
+  ).toBe("UTC−5 to UTC+3 · UTC+1");
   expect(remoteScopeText("unspecified", [])).toBe("Not stated in the posting");
   expect(remoteScopeText(null, [])).toBe("");
 });
@@ -165,7 +213,10 @@ test("new since: weekday within a week, date before", () => {
 describe("jobs query", () => {
   test("parses kind, hide seen, search and the selected job", () => {
     expect(parseJobsQuery({ kind: "abroad", seen: "hide", q: " python ", job: "12" })).toEqual({
-      kind: "relocation", hideSeen: true, q: " python ", job: 12,
+      kind: "relocation",
+      hideSeen: true,
+      q: " python ",
+      job: 12,
     });
     expect(parseJobsQuery({})).toEqual({ kind: "all", hideSeen: false, q: "", job: null });
     expect(parseJobsQuery({ kind: "bogus", job: "x" })).toEqual({ kind: "all", hideSeen: false, q: "", job: null });
@@ -183,7 +234,9 @@ describe("jobs query", () => {
   });
   test("builds the search string, leaving defaults out", () => {
     expect(toJobsSearch({ kind: "all", hideSeen: false, q: "", job: null })).toBe("");
-    expect(toJobsSearch({ kind: "remote", hideSeen: true, q: "data eng", job: 3 })).toBe("?kind=remote&seen=hide&q=data+eng&job=3");
+    expect(toJobsSearch({ kind: "remote", hideSeen: true, q: "data eng", job: 3 })).toBe(
+      "?kind=remote&seen=hide&q=data+eng&job=3",
+    );
     expect(toJobsSearch({ kind: "relocation", hideSeen: false, q: "  ", job: null })).toBe("?kind=abroad");
   });
   test("the focus's own kind is the default and left out; other kinds, all included, are written", () => {

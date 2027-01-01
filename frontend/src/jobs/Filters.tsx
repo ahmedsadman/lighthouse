@@ -45,7 +45,10 @@ export function FiltersButton({ open, count, busy, onClick }: FiltersButtonProps
         Filters
         {count > 0 && (
           <>
-            <span class="num" aria-hidden="true"> · {count}</span>
+            <span class="num" aria-hidden="true">
+              {" "}
+              · {count}
+            </span>
             <span class="vh">, {count} on</span>
           </>
         )}
@@ -88,12 +91,18 @@ export function FilterControls({ hideSeen, onHideSeen, minYoe, onMinYoe, search 
     <>
       {search}
       <label class="check">
-        <input type="checkbox" checked={hideSeen} onChange={(e) => onHideSeen((e.target as HTMLInputElement).checked)} />
+        <input
+          type="checkbox"
+          checked={hideSeen}
+          onChange={(e) => onHideSeen((e.target as HTMLInputElement).checked)}
+        />
         Hide seen jobs
       </label>
       <div class="yoe" role="group" aria-labelledby="yoe-label" aria-describedby="yoe-hint">
         <div class="yoe-row">
-          <span id="yoe-label" class="yoe-label">Minimum experience</span>
+          <span id="yoe-label" class="yoe-label">
+            Minimum experience
+          </span>
           <YoeStepper value={minYoe} onChange={onMinYoe} />
         </div>
         <p id="yoe-hint" class="yoe-hint">
@@ -145,10 +154,20 @@ export function FilterSheet({ onClose, children }: SheetProps) {
   return (
     <>
       <div class="sheet-backdrop" onClick={onClose} />
-      <div class="sheet" id="job-filters" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabIndex={-1} ref={sheet}>
+      <div
+        class="sheet"
+        id="job-filters"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sheet-title"
+        tabIndex={-1}
+        ref={sheet}
+      >
         <div class="sheet-head">
           <h2 id="sheet-title">Filters</h2>
-          <button type="button" class="btn primary" onClick={onClose}>Done</button>
+          <button type="button" class="btn primary" onClick={onClose}>
+            Done
+          </button>
         </div>
         {children}
       </div>

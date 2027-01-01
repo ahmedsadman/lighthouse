@@ -82,10 +82,28 @@ const ACTION_WORDS: Record<Action, string> = {
 };
 
 /** What each confirmation says: the consequence, in plain words. */
-const CONFIRM: Record<Exclude<Action, "approve">, { title: (e: string) => string; body: string; label: string; danger: boolean }> = {
-  reject: { title: (e) => `Reject ${e}?`, body: "They can't sign in. You can still approve them later from the user list.", label: "Reject", danger: true },
-  suspend: { title: (e) => `Suspend ${e}?`, body: "They're signed out now and can't sign in until you approve them again. Their settings and jobs are kept.", label: "Suspend", danger: true },
-  delete: { title: (e) => `Delete ${e}?`, body: "Their account, search settings and job history are deleted. This can't be undone.", label: "Delete", danger: true },
+const CONFIRM: Record<
+  Exclude<Action, "approve">,
+  { title: (e: string) => string; body: string; label: string; danger: boolean }
+> = {
+  reject: {
+    title: (e) => `Reject ${e}?`,
+    body: "They can't sign in. You can still approve them later from the user list.",
+    label: "Reject",
+    danger: true,
+  },
+  suspend: {
+    title: (e) => `Suspend ${e}?`,
+    body: "They're signed out now and can't sign in until you approve them again. Their settings and jobs are kept.",
+    label: "Suspend",
+    danger: true,
+  },
+  delete: {
+    title: (e) => `Delete ${e}?`,
+    body: "Their account, search settings and job history are deleted. This can't be undone.",
+    label: "Delete",
+    danger: true,
+  },
   "make-admin": {
     title: (e) => `Make ${e} an admin?`,
     body: "Admins can approve, suspend and delete users and start runs that spend OpenRouter credit. Admin rights can't be removed from this page.",
@@ -147,7 +165,8 @@ function VariantsPanel({ user, onError, id }: { user: AdminUser; onError: (m: st
       await request("POST", `/api/admin/titles/${v.title_id}/regenerate`);
       if (!alive.current) return;
       note("Generated variants cleared; new ones are made on the next run.");
-      if (!(await load(false)) && alive.current) note("Generated variants cleared, but the list couldn't be refreshed.");
+      if (!(await load(false)) && alive.current)
+        note("Generated variants cleared, but the list couldn't be refreshed.");
     } catch (e) {
       note(null);
       onError(humanError(e, `regenerate the variants of “${v.title}”`));
@@ -182,7 +201,13 @@ function VariantsPanel({ user, onError, id }: { user: AdminUser; onError: (m: st
                   ))}
                   {v.chips.length === 0 && <span class="muted">No variants yet</span>}
                 </div>
-                <button type="button" class="btn sm" disabled={working === v.title_id} onClick={() => regenerate(v)} aria-label={`Regenerate ${v.title}`}>
+                <button
+                  type="button"
+                  class="btn sm"
+                  disabled={working === v.title_id}
+                  onClick={() => regenerate(v)}
+                  aria-label={`Regenerate ${v.title}`}
+                >
                   Regenerate
                 </button>
                 {notes[v.title_id] && (
@@ -232,7 +257,10 @@ export function AdminUsers({ state }: { state: UsersState }) {
   function moreItems(u: AdminUser): MenuItem[] {
     if (u.id === me.id) return [];
     if (u.status === "approved")
-      return [...(u.is_admin ? [] : [{ label: "Make admin", onSelect: () => ask(u, "make-admin") }]), { label: "Suspend", danger: true, onSelect: () => ask(u, "suspend") }];
+      return [
+        ...(u.is_admin ? [] : [{ label: "Make admin", onSelect: () => ask(u, "make-admin") }]),
+        { label: "Suspend", danger: true, onSelect: () => ask(u, "suspend") },
+      ];
     return [{ label: "Delete", danger: true, onSelect: () => ask(u, "delete") }];
   }
 
@@ -246,7 +274,13 @@ export function AdminUsers({ state }: { state: UsersState }) {
             Approve
           </button>
         )}
-        <button type="button" class="btn sm" aria-expanded={open === u.id} aria-controls={open === u.id ? drawer : undefined} onClick={() => setOpen(open === u.id ? null : u.id)}>
+        <button
+          type="button"
+          class="btn sm"
+          aria-expanded={open === u.id}
+          aria-controls={open === u.id ? drawer : undefined}
+          onClick={() => setOpen(open === u.id ? null : u.id)}
+        >
           Title variants
         </button>
         {items.length > 0 && <MoreMenu label={`More actions for ${u.email}`} items={items} />}
@@ -296,10 +330,22 @@ export function AdminUsers({ state }: { state: UsersState }) {
                       </span>
                     </div>
                     <div class="q-actions">
-                      <button type="button" class="btn primary" disabled={busy} onClick={() => act(u, "approve")} aria-label={`Approve ${u.email}`}>
+                      <button
+                        type="button"
+                        class="btn primary"
+                        disabled={busy}
+                        onClick={() => act(u, "approve")}
+                        aria-label={`Approve ${u.email}`}
+                      >
                         Approve
                       </button>
-                      <button type="button" class="btn" disabled={busy} onClick={() => ask(u, "reject")} aria-label={`Reject ${u.email}`}>
+                      <button
+                        type="button"
+                        class="btn"
+                        disabled={busy}
+                        onClick={() => ask(u, "reject")}
+                        aria-label={`Reject ${u.email}`}
+                      >
                         Reject
                       </button>
                     </div>
@@ -332,7 +378,9 @@ export function AdminUsers({ state }: { state: UsersState }) {
                     </p>
                     <p class="uc-meta">{searching(u)}</p>
                     {actions(u)}
-                    {open === u.id && <VariantsPanel key={`v${u.id}`} user={u} onError={setActionError} id={`variants-${u.id}`} />}
+                    {open === u.id && (
+                      <VariantsPanel key={`v${u.id}`} user={u} onError={setActionError} id={`variants-${u.id}`} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -371,7 +419,12 @@ export function AdminUsers({ state }: { state: UsersState }) {
                         {open === u.id && (
                           <tr class="drawer">
                             <td colSpan={6}>
-                              <VariantsPanel key={`v${u.id}`} user={u} onError={setActionError} id={`variants-${u.id}`} />
+                              <VariantsPanel
+                                key={`v${u.id}`}
+                                user={u}
+                                onError={setActionError}
+                                id={`variants-${u.id}`}
+                              />
                             </td>
                           </tr>
                         )}
@@ -386,7 +439,13 @@ export function AdminUsers({ state }: { state: UsersState }) {
       )}
 
       {confirm && c && (
-        <ConfirmDialog title={c.title(confirm.user.email)} confirmLabel={c.label} danger={c.danger} onConfirm={() => void act(confirm.user, confirm.action)} onCancel={() => setConfirm(null)}>
+        <ConfirmDialog
+          title={c.title(confirm.user.email)}
+          confirmLabel={c.label}
+          danger={c.danger}
+          onConfirm={() => void act(confirm.user, confirm.action)}
+          onCancel={() => setConfirm(null)}
+        >
           <p>{c.body}</p>
         </ConfirmDialog>
       )}
