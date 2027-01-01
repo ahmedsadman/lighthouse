@@ -35,7 +35,8 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> 
 
 async def require_active(user: User = Depends(current_user)) -> User:
     if user.status in ("rejected", "suspended"):
-        raise HTTPException(status_code=403, detail="Account is not active")
+        # the app's blocked screen reads which one from the detail
+        raise HTTPException(status_code=403, detail=f"Account {user.status}")
     return user
 
 

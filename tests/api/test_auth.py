@@ -113,6 +113,15 @@ async def test_rejected_user_403_on_active_routes(client, make_user):
     assert (await client.get("/_test/active")).status_code == 403
 
 
+@pytest.mark.parametrize("status", ["suspended", "rejected"])
+async def test_blocked_user_403_says_which(client, make_user, status):
+    """The app's blocked screen tells a suspended account from a rejected registration."""
+    await make_user(status=status)
+    await client.post("/api/auth/login", json=CREDS)
+    res = await client.get("/_test/active")
+    assert res.json() == {"detail": f"Account {status}"}
+
+
 async def test_non_admin_403_on_admin_dep(client, make_user):
     await make_user(status="approved")
     await client.post("/api/auth/login", json=CREDS)
