@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from lighthouse import worker
 from lighthouse.config import Settings
@@ -152,6 +153,11 @@ async def test_create_run_inserts_a_queued_run_with_the_trigger(engine, fixed_no
         run = await db.get(Run, run_id)
     assert (run.trigger, run.status, run.queued_at) == (trigger, "queued", fixed_now.now)
     assert await worker._create_run(sf, trigger) is None  # the index rejects a second active run
+
+
+async def test_create_run_reraises_other_integrity_errors(engine, fixed_now):
+    with pytest.raises(IntegrityError, match="ck_runs_trigger"):
+        await worker._create_run(make_session_factory(engine), "bogus")
 
 
 async def test_tick_passes_stop_to_runner(engine, settings, fixed_now):

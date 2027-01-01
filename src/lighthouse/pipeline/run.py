@@ -42,18 +42,24 @@ async def execute_run(
     settings: Settings,
     heartbeat: Callable[[], Awaitable[None]],
 ) -> RunReport | None:
-    """Run the pipeline for an existing queued `runs` row. Unexpected errors mark the run failed and are re-raised.
+    """Run the pipeline for an existing queued `runs` row.
 
-    Returns None, leaving the row untouched, when the run is no longer queued (another worker claimed it)."""
+    Returns None, leaving the row untouched, when the run is no longer queued (another worker claimed it). Unexpected
+    errors are re-raised; once this call has claimed the run they also mark it failed. An error before or while
+    claiming leaves the row alone: it may be another worker's running run."""
     ctx = stages.RunContext(run_id=run_id, now=clock.utcnow(), llm=llm, heartbeat=heartbeat)
+    claimed = False
     try:
         async with session_factory() as db:
             if not await _start(db, ctx):
                 log.info("run %d already claimed", run_id)
                 return None
+            claimed = True
             report = await _pipeline(db, ctx, sources, settings)
     except Exception as exc:
         log.exception("run %d failed", run_id)
+        if not claimed:
+            raise
         report = _report(ctx, "failed", f"{type(exc).__name__}: {exc}"[:1000])
         try:
             async with session_factory() as db:
