@@ -177,6 +177,8 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
             )
           ) : quotes.length > 0 ? (
             quotes.map((q) => <blockquote key={q}>“{q}”</blockquote>)
+          ) : ev?.listed_with_visa ? (
+            <p class="jd-ev-none">{job.source_label} lists this job with visa sponsorship; the posting's own wording wasn't captured.</p>
           ) : (
             <p class="jd-ev-none">{NOT_CAPTURED}</p>
           )}

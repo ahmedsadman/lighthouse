@@ -151,6 +151,7 @@ class JobsOut(BaseModel):
 class JobEvidence(BaseModel):
     relocation: str | None = None
     visa: str | None = None
+    listed_with_visa: bool = False  # the source itself tags the job as offering visa sponsorship (Arbeitnow)
 
 
 class JobDetail(BaseModel):

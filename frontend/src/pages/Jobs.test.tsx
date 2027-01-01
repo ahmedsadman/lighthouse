@@ -443,6 +443,16 @@ test("detail: a missing evidence sentence is said plainly, for relocation and re
   expect(await screen.findByText("The posting's wording wasn't captured.")).toBeInTheDocument();
 });
 
+test("detail: a visa verdict from the source's own tag says where it comes from", async () => {
+  setup([job({ badge: "relocation_visa", source: "arbeitnow", source_label: "Arbeitnow" })], {
+    url: "/?job=1",
+    details: { 1: { evidence: { relocation: null, visa: null, listed_with_visa: true } } },
+  });
+  const note = await screen.findByText(/Arbeitnow lists this job with visa sponsorship/);
+  expect(note.closest(".jd-ev")).toHaveTextContent("From the posting");
+  expect(screen.queryByText("The posting's wording wasn't captured.")).not.toBeInTheDocument();
+});
+
 test("detail: many office locations fold after six", async () => {
   const cities = ["London", "Paris", "Berlin", "Madrid", "Rome", "Lisbon", "Vienna", "Prague"].map((city) => ({ city, country: "GB" }));
   setup([job()], { url: "/?job=1", details: { 1: { locations: cities } } });

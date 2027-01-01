@@ -51,7 +51,7 @@ export interface JobDetail {
   work_mode: string | null;
   remote_scope_type: string | null;
   remote_scope_values: unknown[];
-  evidence: { relocation: string | null; visa: string | null };
+  evidence: { relocation: string | null; visa: string | null; listed_with_visa?: boolean };
   visa_sponsorship: string | null;
   relocation_support: boolean | null;
   requirements: string[];
