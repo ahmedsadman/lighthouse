@@ -5,26 +5,78 @@ import type { JobDetail, JobRow } from "../jobs/model";
 import { Me, MeContext } from "../me";
 import { Jobs } from "./Jobs";
 
-const ME: Me = { id: 1, email: "a@b.co", is_admin: false, status: "approved", residence_country: "BD", timezone: null, min_yoe: null, focus: "both", citizenships: [], next_run_at: null, last_updated_at: null };
+const ME: Me = {
+  id: 1,
+  email: "a@b.co",
+  is_admin: false,
+  status: "approved",
+  residence_country: "BD",
+  timezone: null,
+  min_yoe: null,
+  focus: "both",
+  citizenships: [],
+  next_run_at: null,
+  last_updated_at: null,
+};
 
 function job(over: Partial<JobRow> = {}): JobRow {
   return {
-    id: 1, url: "https://example.com/j1", posted_at: new Date(Date.now() - 60000).toISOString(), posted_at_approx: false,
-    title: "Backend Engineer", extra_roles: 0, company: "Acme", location: "Berlin, DE", match_kind: "relocation",
-    badge: "relocation_visa", remote_label: null, requirements: ["Python"], yoe_min: 3, yoe_max: 5, source: "greenhouse",
-    source_label: "Greenhouse", viewed: false, closed: false, new: false, place: { city: "Berlin", country: "DE" },
-    locations_count: 1, work_mode: "hybrid", remote_scope_type: null, remote_scope_count: 0, ...over,
+    id: 1,
+    url: "https://example.com/j1",
+    posted_at: new Date(Date.now() - 60000).toISOString(),
+    posted_at_approx: false,
+    title: "Backend Engineer",
+    extra_roles: 0,
+    company: "Acme",
+    location: "Berlin, DE",
+    match_kind: "relocation",
+    badge: "relocation_visa",
+    remote_label: null,
+    requirements: ["Python"],
+    yoe_min: 3,
+    yoe_max: 5,
+    source: "greenhouse",
+    source_label: "Greenhouse",
+    viewed: false,
+    closed: false,
+    new: false,
+    place: { city: "Berlin", country: "DE" },
+    locations_count: 1,
+    work_mode: "hybrid",
+    remote_scope_type: null,
+    remote_scope_count: 0,
+    ...over,
   };
 }
 
 function detailOf(j: JobRow, over: Partial<JobDetail> = {}): JobDetail {
   return {
-    id: j.id, url: j.url, titles: [j.title], company: j.company, locations: j.place ? [j.place] : [], location_raw: null,
-    work_mode: j.work_mode, remote_scope_type: j.remote_scope_type, remote_scope_values: [],
-    evidence: { relocation: null, visa: "We sponsor visas for this role" }, visa_sponsorship: "yes", relocation_support: true,
-    requirements: j.requirements, yoe_min: j.yoe_min, yoe_max: j.yoe_max, source: j.source, source_label: j.source_label,
-    posted_at: j.posted_at, posted_at_approx: j.posted_at_approx, match_kind: j.match_kind, badge: j.badge,
-    remote_label: j.remote_label, viewed: j.viewed, closed: j.closed, new: j.new, ...over,
+    id: j.id,
+    url: j.url,
+    titles: [j.title],
+    company: j.company,
+    locations: j.place ? [j.place] : [],
+    location_raw: null,
+    work_mode: j.work_mode,
+    remote_scope_type: j.remote_scope_type,
+    remote_scope_values: [],
+    evidence: { relocation: null, visa: "We sponsor visas for this role" },
+    visa_sponsorship: "yes",
+    relocation_support: true,
+    requirements: j.requirements,
+    yoe_min: j.yoe_min,
+    yoe_max: j.yoe_max,
+    source: j.source,
+    source_label: j.source_label,
+    posted_at: j.posted_at,
+    posted_at_approx: j.posted_at_approx,
+    match_kind: j.match_kind,
+    badge: j.badge,
+    remote_label: j.remote_label,
+    viewed: j.viewed,
+    closed: j.closed,
+    new: j.new,
+    ...over,
   };
 }
 
@@ -101,7 +153,9 @@ test("an entry has three lines: title and company, the verdict in its colour, an
   expect(link).toHaveTextContent("Acme");
   const verdict = within(link).getByText("Visa sponsored · Berlin, Germany");
   expect(verdict).toHaveClass("v-visa");
-  expect(link.querySelector(".job-meta")).toHaveTextContent("3–5 yrs · Today · Greenhouse · Python · PyTorch · +2 skills");
+  expect(link.querySelector(".job-meta")).toHaveTextContent(
+    "3–5 yrs · Today · Greenhouse · Python · PyTorch · +2 skills",
+  );
   expect(document.querySelector(".badge, .chip")).toBeNull();
 });
 
@@ -109,7 +163,15 @@ test("verdict wording per kind", async () => {
   setup([
     job({ id: 1, badge: "relocation", title: "A" }),
     job({ id: 2, match_kind: "remote", badge: "worldwide", remote_label: "worldwide", title: "B" }),
-    job({ id: 3, match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 42, title: "C" }),
+    job({
+      id: 3,
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "countries",
+      remote_scope_count: 42,
+      title: "C",
+    }),
     job({ id: 4, match_kind: "remote", badge: "unspecified", remote_label: "unspecified", title: "D" }),
   ]);
   expect(await screen.findByText("Relocation support · Berlin, Germany")).toHaveClass("v-reloc");
@@ -119,7 +181,11 @@ test("verdict wording per kind", async () => {
 });
 
 test("new entries carry a marker; seen entries stay readable and say Seen", async () => {
-  setup([job({ id: 1, new: true, title: "Fresh" }), job({ id: 2, viewed: true, title: "Opened" }), job({ id: 3, closed: true, title: "Gone" })]);
+  setup([
+    job({ id: 1, new: true, title: "Fresh" }),
+    job({ id: 2, viewed: true, title: "Opened" }),
+    job({ id: 3, closed: true, title: "Gone" }),
+  ]);
   const fresh = (await screen.findByText("Fresh")).closest("a")!;
   expect(fresh.querySelector(".new-dot")).not.toBeNull();
   expect(fresh).toHaveTextContent("New:");
@@ -131,14 +197,30 @@ test("new entries carry a marker; seen entries stay readable and say Seen", asyn
 });
 
 test("approximate and old dates", async () => {
-  setup([job({ id: 1, posted_at_approx: true, title: "A" }), job({ id: 2, posted_at: "2026-12-01T10:00:00Z", title: "B" })]);
+  setup([
+    job({ id: 1, posted_at_approx: true, title: "A" }),
+    job({ id: 2, posted_at: "2026-12-01T10:00:00Z", title: "B" }),
+  ]);
   expect((await screen.findByText("A")).closest("a")).toHaveTextContent("Found today");
   expect(screen.getByText("B").closest("a")).toHaveTextContent("Dec 1");
 });
 
 test("a 1,100-character location list never reaches the list", async () => {
-  const raw = Array.from({ length: 60 }, (_, i) => `Country number ${i}`).join(", ").padEnd(1100, "x");
-  setup([job({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 58, location: raw, place: { city: null, country: "US" }, locations_count: 58 })]);
+  const raw = Array.from({ length: 60 }, (_, i) => `Country number ${i}`)
+    .join(", ")
+    .padEnd(1100, "x");
+  setup([
+    job({
+      match_kind: "remote",
+      badge: "your_region",
+      remote_label: "your_region",
+      remote_scope_type: "countries",
+      remote_scope_count: 58,
+      location: raw,
+      place: { city: null, country: "US" },
+      locations_count: 58,
+    }),
+  ]);
   await screen.findByText("Remote · 58 countries incl. Bangladesh");
   expect(document.body.textContent).not.toContain("Country number 10");
 });
@@ -167,7 +249,13 @@ test("showing N of M, load more appends, then the end", async () => {
     return json({ items, total: 2, new_count: 0, new_since: null });
   });
   vi.stubGlobal("fetch", fn);
-  render(<LocationProvider><MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider></LocationProvider>);
+  render(
+    <LocationProvider>
+      <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+        <Jobs />
+      </MeContext.Provider>
+    </LocationProvider>,
+  );
   await screen.findByText("First");
   expect(screen.getByText("Showing 1 of 2")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -193,7 +281,13 @@ test("load more failure keeps rows and retry uses the same offset", async () => 
     return json({ items: [job({ id: 2, title: "Second" })], total: 2, new_count: 0, new_since: null });
   });
   vi.stubGlobal("fetch", fn);
-  render(<LocationProvider><MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider></LocationProvider>);
+  render(
+    <LocationProvider>
+      <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+        <Jobs />
+      </MeContext.Provider>
+    </LocationProvider>,
+  );
   await screen.findByText("First");
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   await screen.findByText(/Couldn't load more jobs: something went wrong on the server/);
@@ -237,8 +331,21 @@ test("hide seen with nothing left is caught up when the kind comes from the focu
 
 test("a load error says what happened and retries", async () => {
   let fail = true;
-  vi.stubGlobal("fetch", vi.fn(async () => (fail ? json({ detail: "Internal Server Error" }, 500) : json({ items: [job()], total: 1, new_count: 0, new_since: null }))));
-  render(<LocationProvider><MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider></LocationProvider>);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      fail
+        ? json({ detail: "Internal Server Error" }, 500)
+        : json({ items: [job()], total: 1, new_count: 0, new_since: null }),
+    ),
+  );
+  render(
+    <LocationProvider>
+      <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+        <Jobs />
+      </MeContext.Provider>
+    </LocationProvider>,
+  );
   await screen.findByText("Couldn't load your jobs");
   expect(screen.getByText("Something went wrong on the server. Try again in a minute.")).toBeInTheDocument();
   fail = false;
@@ -247,15 +354,35 @@ test("a load error says what happened and retries", async () => {
 });
 
 test("a connection error is worded as one", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
-  render(<LocationProvider><MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider></LocationProvider>);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }),
+  );
+  render(
+    <LocationProvider>
+      <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+        <Jobs />
+      </MeContext.Provider>
+    </LocationProvider>,
+  );
   await screen.findByText("Couldn't load your jobs");
   expect(screen.getByText("Check your connection and try again.")).toBeInTheDocument();
 });
 
 test("first load shows skeleton entries", async () => {
-  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-  render(<LocationProvider><MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}><Jobs /></MeContext.Provider></LocationProvider>);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  render(
+    <LocationProvider>
+      <MeContext.Provider value={{ me: ME, refresh: async () => {}, logout: async () => {} }}>
+        <Jobs />
+      </MeContext.Provider>
+    </LocationProvider>,
+  );
   expect(document.querySelectorAll(".job-sk")).toHaveLength(5);
   expect(screen.getByRole("status")).toHaveTextContent("Updating jobs…");
 });
@@ -331,8 +458,14 @@ test("search is debounced into the URL and the request", async () => {
   await screen.findAllByText("Backend Engineer");
   vi.useFakeTimers();
   fireEvent.input(screen.getByPlaceholderText("Search title or company"), { target: { value: "Data eng" } });
-  expect(calls(fn).filter((p) => p.startsWith("/api/jobs?")).some((p) => p.includes("q="))).toBe(false);
-  await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+  expect(
+    calls(fn)
+      .filter((p) => p.startsWith("/api/jobs?"))
+      .some((p) => p.includes("q=")),
+  ).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(350);
+  });
   expect(location.search).toBe("?q=Data+eng");
   expect(calls(fn).some((p) => p.includes("q=Data+eng"))).toBe(true);
 });
@@ -366,7 +499,9 @@ test("open posting opens the link and marks the job seen", async () => {
 test("mark seen and unseen from the detail", async () => {
   const { fn } = setup([job({ viewed: true })], { url: "/?job=1" });
   fireEvent.click(await screen.findByRole("button", { name: "Mark unseen" }));
-  await waitFor(() => expect(fn).toHaveBeenCalledWith("/api/jobs/1/view", expect.objectContaining({ method: "DELETE" })));
+  await waitFor(() =>
+    expect(fn).toHaveBeenCalledWith("/api/jobs/1/view", expect.objectContaining({ method: "DELETE" })),
+  );
   fireEvent.click(await screen.findByRole("button", { name: "Mark seen" }));
   await waitFor(() => expect(fn).toHaveBeenCalledWith("/api/jobs/1/view", expect.objectContaining({ method: "POST" })));
 });
@@ -383,10 +518,31 @@ test("a failed seen toggle rolls back and explains", async () => {
 test("detail: long location lists fold, other titles and the raw location show", async () => {
   const many = Array.from({ length: 42 }, (_, i) => ({ city: null, country: i ? "DE" : "BD" }));
   const raw = "Remote - " + Array.from({ length: 80 }, (_, i) => `Place ${i}`).join(", ");
-  setup([job({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 42 })], {
-    url: "/?job=1",
-    details: { 1: { work_mode: "remote", titles: ["Backend Engineer", "Platform Engineer"], locations: many, location_raw: raw, remote_scope_type: "countries", remote_scope_values: many.map((p) => p.country), evidence: { relocation: null, visa: null } } },
-  });
+  setup(
+    [
+      job({
+        match_kind: "remote",
+        badge: "your_region",
+        remote_label: "your_region",
+        remote_scope_type: "countries",
+        remote_scope_count: 42,
+      }),
+    ],
+    {
+      url: "/?job=1",
+      details: {
+        1: {
+          work_mode: "remote",
+          titles: ["Backend Engineer", "Platform Engineer"],
+          locations: many,
+          location_raw: raw,
+          remote_scope_type: "countries",
+          remote_scope_values: many.map((p) => p.country),
+          evidence: { relocation: null, visa: null },
+        },
+      },
+    },
+  );
   await screen.findByText("Also listed as Platform Engineer");
   // the countries list shows once (as "Remote from"), folded after six
   expect(screen.getByText("Remote from")).toBeInTheDocument();
@@ -407,7 +563,14 @@ test("detail: a remote job's posted location is the evidence, clamped with Show 
   const raw = "Remote - " + Array.from({ length: 40 }, (_, i) => `Country ${i}`).join(", ");
   setup([job({ match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
     url: "/?job=1",
-    details: { 1: { work_mode: "remote", location_raw: raw, remote_scope_type: "worldwide", evidence: { relocation: null, visa: null } } },
+    details: {
+      1: {
+        work_mode: "remote",
+        location_raw: raw,
+        remote_scope_type: "worldwide",
+        evidence: { relocation: null, visa: null },
+      },
+    },
   });
   const quote = await screen.findByText(`“${raw}”`);
   expect(quote.closest(".jd-ev")).toHaveTextContent("From the posting");
@@ -424,10 +587,30 @@ test("detail: a remote job's posted location is the evidence, clamped with Show 
 test("detail: the Remote from row is hidden when the quoted posting already lists the same countries", async () => {
   const codes = ["AL", "AD", "AT", "BD", "BY", "BE", "BA", "BG"];
   const raw = "Albania; Andorra; Austria; Bangladesh; Belarus; Belgium; Bosnia and Herzegovina; Bulgaria";
-  setup([job({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 8 })], {
-    url: "/?job=1",
-    details: { 1: { work_mode: "remote", locations: [], location_raw: raw, remote_scope_type: "countries", remote_scope_values: codes, evidence: { relocation: null, visa: null } } },
-  });
+  setup(
+    [
+      job({
+        match_kind: "remote",
+        badge: "your_region",
+        remote_label: "your_region",
+        remote_scope_type: "countries",
+        remote_scope_count: 8,
+      }),
+    ],
+    {
+      url: "/?job=1",
+      details: {
+        1: {
+          work_mode: "remote",
+          locations: [],
+          location_raw: raw,
+          remote_scope_type: "countries",
+          remote_scope_values: codes,
+          evidence: { relocation: null, visa: null },
+        },
+      },
+    },
+  );
   await screen.findByText(`“${raw}”`);
   expect(screen.queryByText("Remote from")).toBeNull();
 });
@@ -435,17 +618,33 @@ test("detail: the Remote from row is hidden when the quoted posting already list
 test("detail: a short posted location needs no Show all", async () => {
   setup([job({ match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
     url: "/?job=1",
-    details: { 1: { work_mode: "remote", location_raw: "Remote, worldwide", remote_scope_type: "worldwide", evidence: { relocation: null, visa: null } } },
+    details: {
+      1: {
+        work_mode: "remote",
+        location_raw: "Remote, worldwide",
+        remote_scope_type: "worldwide",
+        evidence: { relocation: null, visa: null },
+      },
+    },
   });
   await screen.findByText("“Remote, worldwide”");
   expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
 });
 
 test("detail: a missing evidence sentence is said plainly, for relocation and remote jobs alike", async () => {
-  setup([job(), job({ id: 2, title: "Remote Engineer", match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
-    url: "/?job=1",
-    details: { 1: { evidence: { relocation: null, visa: null } }, 2: { location_raw: null, evidence: { relocation: null, visa: null } } },
-  });
+  setup(
+    [
+      job(),
+      job({ id: 2, title: "Remote Engineer", match_kind: "remote", badge: "worldwide", remote_label: "worldwide" }),
+    ],
+    {
+      url: "/?job=1",
+      details: {
+        1: { evidence: { relocation: null, visa: null } },
+        2: { location_raw: null, evidence: { relocation: null, visa: null } },
+      },
+    },
+  );
   const note = await screen.findByText("The posting's wording wasn't captured.");
   expect(note.closest(".jd-ev")).toHaveTextContent("From the posting");
   fireEvent.click(screen.getByRole("button", { name: "Jobs" }));
@@ -466,7 +665,10 @@ test("detail: a visa verdict from the source's own tag says where it comes from"
 });
 
 test("detail: many office locations fold after six", async () => {
-  const cities = ["London", "Paris", "Berlin", "Madrid", "Rome", "Lisbon", "Vienna", "Prague"].map((city) => ({ city, country: "GB" }));
+  const cities = ["London", "Paris", "Berlin", "Madrid", "Rome", "Lisbon", "Vienna", "Prague"].map((city) => ({
+    city,
+    country: "GB",
+  }));
   setup([job()], { url: "/?job=1", details: { 1: { locations: cities } } });
   await screen.findByText("Locations (8)");
   expect(screen.getByText("and 2 more")).toBeInTheDocument();
@@ -474,7 +676,10 @@ test("detail: many office locations fold after six", async () => {
 });
 
 test("unknown remote scope says so in the detail", async () => {
-  setup([job({ match_kind: "remote", badge: "unspecified", remote_label: "unspecified" })], { url: "/?job=1", details: { 1: { evidence: { relocation: null, visa: null } } } });
+  setup([job({ match_kind: "remote", badge: "unspecified", remote_label: "unspecified" })], {
+    url: "/?job=1",
+    details: { 1: { evidence: { relocation: null, visa: null } } },
+  });
   await screen.findByText(/doesn't say where you can work from/);
 });
 
@@ -482,7 +687,10 @@ test("unknown remote scope says so in the detail", async () => {
 
 test("wide: the first job is selected; j/k move, v toggles seen, o opens", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
-  const { fn } = setup([job({ id: 1, title: "First" }), job({ id: 2, title: "Second", url: "https://example.com/j2" })], { wide: true });
+  const { fn } = setup(
+    [job({ id: 1, title: "First" }), job({ id: 2, title: "Second", url: "https://example.com/j2" })],
+    { wide: true },
+  );
   await screen.findByRole("heading", { level: 1, name: "First" });
   expect(screen.getByText("First", { selector: ".t" }).closest("a")).toHaveAttribute("aria-current", "true");
   expect(screen.getByText(/Keys:/)).toBeInTheDocument();
@@ -549,7 +757,9 @@ test("min experience is labelled as a saved default; changes are debounced, save
   vi.useFakeTimers();
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(450);
+  });
   const puts = fn.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === "PUT");
   expect(puts).toHaveLength(1);
   expect(JSON.parse(String((puts[0][1] as RequestInit).body))).toEqual({ min_yoe: 2 });
@@ -561,7 +771,9 @@ test("overlapping min experience saves are serialized; the latest value wins", a
   let releaseFirst: () => void = () => {};
   let puts = 0;
   setup([job()], {
-    refresh: async () => { order.push("refresh"); },
+    refresh: async () => {
+      order.push("refresh");
+    },
     handle: async (m, _p, init) => {
       if (m !== "PUT") return undefined;
       const v = JSON.parse(String(init!.body)).min_yoe;
@@ -575,23 +787,35 @@ test("overlapping min experience saves are serialized; the latest value wins", a
   const sheet = await openSheet();
   vi.useFakeTimers();
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(450);
+  });
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(450);
+  });
   expect(puts).toBe(1);
-  await act(async () => { releaseFirst(); await vi.advanceTimersByTimeAsync(10); });
+  await act(async () => {
+    releaseFirst();
+    await vi.advanceTimersByTimeAsync(10);
+  });
   expect(order).toEqual(["put1", "put2", "refresh"]);
   expect(screen.getByTestId("min-yoe")).toHaveTextContent("2+ yrs");
 });
 
 test("a failed min experience save rolls back and explains", async () => {
-  setup([job()], { me: { ...ME, min_yoe: 3 }, handle: (m) => (m === "PUT" ? json({ detail: "nope" }, 500) : undefined) });
+  setup([job()], {
+    me: { ...ME, min_yoe: 3 },
+    handle: (m) => (m === "PUT" ? json({ detail: "nope" }, 500) : undefined),
+  });
   await screen.findByText("Backend Engineer");
   const sheet = await openSheet();
   vi.useFakeTimers();
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
   expect(screen.getByTestId("min-yoe")).toHaveTextContent("4+ yrs");
-  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
   expect(screen.getByTestId("min-yoe")).toHaveTextContent("3+ yrs");
   expect(screen.getByText(/Couldn't save your minimum experience/)).toBeInTheDocument();
 });
@@ -604,7 +828,9 @@ test("switching kind inside the min experience debounce window: the last list re
   fireEvent.click(within(sheet).getByRole("button", { name: "Increase minimum experience" }));
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Remote" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
   const gets = calls(fn).filter((p) => p.startsWith("/api/jobs?"));
   expect(gets.at(-1)).toContain("kind=remote");
 });

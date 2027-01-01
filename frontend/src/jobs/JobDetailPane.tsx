@@ -1,25 +1,34 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatDate } from "../time";
-import {
-  JobDetail,
-  JobRow,
-  formatYoe,
-  placeName,
-  postedLabel,
-  remoteScopeText,
-  verdict,
-  whereLine,
-} from "./model";
+import { JobDetail, JobRow, formatYoe, placeName, postedLabel, remoteScopeText, verdict, whereLine } from "./model";
 
 /** A list row for a job known only from its detail (opened from a link, or outside the loaded page). */
 export function rowFromDetail(d: JobDetail): JobRow {
   return {
-    id: d.id, url: d.url, posted_at: d.posted_at, posted_at_approx: d.posted_at_approx, title: d.titles[0] ?? "",
-    extra_roles: Math.max(0, d.titles.length - 1), company: d.company, location: "", match_kind: d.match_kind,
-    badge: d.badge, remote_label: d.remote_label, requirements: d.requirements, yoe_min: d.yoe_min,
-    yoe_max: d.yoe_max, source: d.source, source_label: d.source_label, viewed: d.viewed, closed: d.closed,
-    new: d.new, place: d.locations[0] ?? null, locations_count: d.locations.length, work_mode: d.work_mode,
-    remote_scope_type: d.remote_scope_type, remote_scope_count: d.remote_scope_values.length,
+    id: d.id,
+    url: d.url,
+    posted_at: d.posted_at,
+    posted_at_approx: d.posted_at_approx,
+    title: d.titles[0] ?? "",
+    extra_roles: Math.max(0, d.titles.length - 1),
+    company: d.company,
+    location: "",
+    match_kind: d.match_kind,
+    badge: d.badge,
+    remote_label: d.remote_label,
+    requirements: d.requirements,
+    yoe_min: d.yoe_min,
+    yoe_max: d.yoe_max,
+    source: d.source,
+    source_label: d.source_label,
+    viewed: d.viewed,
+    closed: d.closed,
+    new: d.new,
+    place: d.locations[0] ?? null,
+    locations_count: d.locations.length,
+    work_mode: d.work_mode,
+    remote_scope_type: d.remote_scope_type,
+    remote_scope_count: d.remote_scope_values.length,
   };
 }
 
@@ -74,9 +83,17 @@ function Clamped({ text, id }: { text: string; id: string }) {
   }, [text, open]);
   return (
     <>
-      <blockquote ref={ref} id={id} class={open ? undefined : "clamp"}>“{text}”</blockquote>
+      <blockquote ref={ref} id={id} class={open ? undefined : "clamp"}>
+        “{text}”
+      </blockquote>
       {(overflows || open) && (
-        <button type="button" class="linkbtn jd-ev-more" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          class="linkbtn jd-ev-more"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
           {open ? "Show less" : "Show all"}
         </button>
       )}
@@ -99,7 +116,9 @@ function quoteListsScope(d: JobDetail): boolean {
 /** Remote jobs open to a list of countries often repeat that list as their locations: show it once. */
 function repeatsScope(d: JobDetail): boolean {
   if (d.remote_scope_type !== "countries") return false;
-  const scope = new Set(d.remote_scope_values.filter((v): v is string => typeof v === "string").map((v) => v.toUpperCase()));
+  const scope = new Set(
+    d.remote_scope_values.filter((v): v is string => typeof v === "string").map((v) => v.toUpperCase()),
+  );
   return d.locations.every((p) => !p.city && !!p.country && scope.has(p.country));
 }
 
@@ -123,22 +142,38 @@ interface Props {
   showKeys: boolean;
 }
 
-export function JobDetailPane({ row, detail, detailError, onRetry, residence, onOpen, onToggleSeen, onBack, showKeys }: Props) {
+export function JobDetailPane({
+  row,
+  detail,
+  detailError,
+  onRetry,
+  residence,
+  onOpen,
+  onToggleSeen,
+  onBack,
+  showKeys,
+}: Props) {
   const job = row ?? (detail ? rowFromDetail(detail) : null);
   if (!job) {
     if (detailError) {
       return (
         <div class="jd">
           {onBack && <BackButton onBack={onBack} />}
-          <p class="jd-error" role="alert">{detailError}</p>
-          <button type="button" class="btn" onClick={onRetry}>Try again</button>
+          <p class="jd-error" role="alert">
+            {detailError}
+          </p>
+          <button type="button" class="btn" onClick={onRetry}>
+            Try again
+          </button>
         </div>
       );
     }
     return (
       <div class="jd" aria-busy="true">
         {onBack && <BackButton onBack={onBack} />}
-        <p class="vh" role="status">Loading the job…</p>
+        <p class="vh" role="status">
+          Loading the job…
+        </p>
         <div class="skeleton" aria-hidden="true">
           <span class="sk sk-h" />
           <span class="sk sk-short" />
@@ -159,7 +194,9 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
   return (
     <article class="jd" aria-labelledby="jd-title">
       {onBack && <BackButton onBack={onBack} />}
-      <h1 id="jd-title" class="jd-title" tabIndex={-1}>{job.title}</h1>
+      <h1 id="jd-title" class="jd-title" tabIndex={-1}>
+        {job.title}
+      </h1>
       <p class="jd-where">
         <b>{job.company}</b>
         {where && <> · {where}</>}
@@ -178,7 +215,9 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
 
       {detail && (
         <div class="jd-ev">
-          <h2 class="caps">{!remote && quotes.length === 0 && ev?.listed_with_visa ? `From ${job.source_label}` : "From the posting"}</h2>
+          <h2 class="caps">
+            {!remote && quotes.length === 0 && ev?.listed_with_visa ? `From ${job.source_label}` : "From the posting"}
+          </h2>
           {remote ? (
             detail.location_raw ? (
               <Clamped key={job.id} text={detail.location_raw} id={`jd-ev-${job.id}`} />
@@ -188,7 +227,9 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
           ) : quotes.length > 0 ? (
             quotes.map((q) => <blockquote key={q}>“{q}”</blockquote>)
           ) : ev?.listed_with_visa ? (
-            <p class="jd-ev-none">{job.source_label} lists this job with visa sponsorship. The posting's own wording wasn't captured.</p>
+            <p class="jd-ev-none">
+              {job.source_label} lists this job with visa sponsorship. The posting's own wording wasn't captured.
+            </p>
           ) : (
             <p class="jd-ev-none">{NOT_CAPTURED}</p>
           )}
@@ -198,7 +239,9 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
       {detailError && (
         <p class="jd-error" role="alert">
           {detailError}{" "}
-          <button type="button" class="linkbtn" onClick={onRetry}>Try again</button>
+          <button type="button" class="linkbtn" onClick={onRetry}>
+            Try again
+          </button>
         </p>
       )}
 
@@ -226,13 +269,17 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
         {detail && detail.locations.length > 0 && !(remote && repeatsScope(detail)) && (
           <div>
             <dt>{detail.locations.length === 1 ? "Location" : `Locations (${detail.locations.length})`}</dt>
-            <dd><Fold items={detail.locations.map((p) => placeName(p))} max={FOLD} /></dd>
+            <dd>
+              <Fold items={detail.locations.map((p) => placeName(p))} max={FOLD} />
+            </dd>
           </div>
         )}
         {!remote && detail?.location_raw && (!detail.locations.length || detail.location_raw.length > 80) && (
           <div>
             <dt>As posted</dt>
-            <dd><AsPosted text={detail.location_raw} /></dd>
+            <dd>
+              <AsPosted text={detail.location_raw} />
+            </dd>
           </div>
         )}
         <div>

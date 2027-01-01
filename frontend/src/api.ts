@@ -56,5 +56,7 @@ export function humanError(e: unknown, action: string): string {
   if (!(e instanceof ApiError)) return `Couldn't ${action}. Check your connection and try again.`;
   if (e.status >= 500) return `Couldn't ${action}: something went wrong on the server. Try again in a minute.`;
   if (e.status === 404) return `Couldn't ${action}: it's no longer in your list.`;
-  return e.message && e.message !== "Bad Request" ? `Couldn't ${action}: ${e.message}` : `Couldn't ${action}. Try again.`;
+  return e.message && e.message !== "Bad Request"
+    ? `Couldn't ${action}: ${e.message}`
+    : `Couldn't ${action}. Try again.`;
 }

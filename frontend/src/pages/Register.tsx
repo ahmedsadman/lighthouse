@@ -39,7 +39,9 @@ export function Register() {
         setEmailTaken(true);
         document.getElementById("email")?.focus();
       } else if (err instanceof ApiError && err.status === 422) {
-        setError(`Couldn't create your account: check the email address and use at least ${MIN_PASSWORD} characters for the password.`);
+        setError(
+          `Couldn't create your account: check the email address and use at least ${MIN_PASSWORD} characters for the password.`,
+        );
       } else {
         setError(humanError(err, "create your account"));
       }
@@ -52,7 +54,9 @@ export function Register() {
     return (
       <AuthCard title="Registered">
         <h1>Registered</h1>
-        <Notice tone="amber">Thanks, your account is waiting for approval. You can log in and set up your search meanwhile.</Notice>
+        <Notice tone="amber">
+          Thanks, your account is waiting for approval. You can log in and set up your search meanwhile.
+        </Notice>
         <p class="auth-alt">
           <a href="/login">Go to log in</a>
         </p>

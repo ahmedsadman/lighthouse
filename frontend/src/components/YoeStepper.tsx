@@ -10,14 +10,28 @@ export const MAX_YOE = 40;
 export function YoeStepper({ value, onChange }: Props) {
   return (
     <div class="yoe-step">
-      <button type="button" aria-label="Decrease minimum experience" disabled={value === null} onClick={() => onChange(value !== null && value > 0 ? value - 1 : null)}>
-        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+      <button
+        type="button"
+        aria-label="Decrease minimum experience"
+        disabled={value === null}
+        onClick={() => onChange(value !== null && value > 0 ? value - 1 : null)}
+      >
+        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 12h14" />
+        </svg>
       </button>
       <span class="yoe-val num" data-testid="min-yoe" aria-live="polite">
         {value === null ? "Any" : `${value}+ yrs`}
       </span>
-      <button type="button" aria-label="Increase minimum experience" disabled={value !== null && value >= MAX_YOE} onClick={() => onChange((value ?? 0) + 1)}>
-        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+      <button
+        type="button"
+        aria-label="Increase minimum experience"
+        disabled={value !== null && value >= MAX_YOE}
+        onClick={() => onChange((value ?? 0) + 1)}
+      >
+        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 12h14M12 5v14" />
+        </svg>
       </button>
     </div>
   );

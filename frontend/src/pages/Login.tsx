@@ -43,7 +43,9 @@ export function Login() {
       await onLoggedIn();
       route(returnTarget(location.search), true);
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? "Incorrect email or password." : humanError(err, "log you in"));
+      setError(
+        err instanceof ApiError && err.status === 401 ? "Incorrect email or password." : humanError(err, "log you in"),
+      );
     } finally {
       setBusy(false);
     }

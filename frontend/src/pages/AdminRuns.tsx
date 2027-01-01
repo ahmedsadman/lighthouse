@@ -38,10 +38,13 @@ function day(iso: string): string {
 }
 function clock(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 const trigger = (t: string) => TRIGGER[t] ?? t;
-const tokens = (r: Run) => (r.tokens_in == null && r.tokens_out == null ? "—" : `${compact(r.tokens_in)} / ${compact(r.tokens_out)}`);
+const tokens = (r: Run) =>
+  r.tokens_in == null && r.tokens_out == null ? "—" : `${compact(r.tokens_in)} / ${compact(r.tokens_out)}`;
 const finished = (r: Run) => r.status === "ok" || r.status === "partial" || r.status === "failed";
 
 function ChevronIcon({ open }: { open: boolean }) {
@@ -80,13 +83,27 @@ function SourcesTable({ sources, labels }: { sources: [string, SourceStats][]; l
       <thead>
         <tr>
           <th scope="col">Source</th>
-          <th scope="col" class="n">Fetched</th>
-          <th scope="col" class="n">New or changed</th>
-          <th scope="col" class="n">Matched</th>
-          <th scope="col" class="n">Errors</th>
-          <th scope="col" class="n" title="Boards still answering HTTP 429 after the retries">Rate-limited</th>
-          <th scope="col" class="n" title="Job descriptions fetched one by one for wanted new or changed listings">Described</th>
-          <th scope="col" class="n">Time</th>
+          <th scope="col" class="n">
+            Fetched
+          </th>
+          <th scope="col" class="n">
+            New or changed
+          </th>
+          <th scope="col" class="n">
+            Matched
+          </th>
+          <th scope="col" class="n">
+            Errors
+          </th>
+          <th scope="col" class="n" title="Boards still answering HTTP 429 after the retries">
+            Rate-limited
+          </th>
+          <th scope="col" class="n" title="Job descriptions fetched one by one for wanted new or changed listings">
+            Described
+          </th>
+          <th scope="col" class="n">
+            Time
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -116,7 +133,8 @@ function SourcesList({ sources, labels }: { sources: [string, SourceStats][]; la
           <li key={key}>
             <b>{sourceName(key, labels)}</b>
             <span class="num">
-              {num(s.fetched)} fetched · {num(s.new_or_changed)} new or changed · {num(s.matched)} matched · {formatDuration(s.seconds)}
+              {num(s.fetched)} fetched · {num(s.new_or_changed)} new or changed · {num(s.matched)} matched ·{" "}
+              {formatDuration(s.seconds)}
             </span>
             {s.described != null && <span class="num">Described {described(s)}</span>}
             {!!s.errors && (
@@ -177,7 +195,12 @@ function RunDetail({ run, labels, phone, id }: { run: Run; labels: Labels; phone
           )}
         </dl>
       )}
-      {sources.length > 0 && (phone ? <SourcesList sources={sources} labels={labels} /> : <SourcesTable sources={sources} labels={labels} />)}
+      {sources.length > 0 &&
+        (phone ? (
+          <SourcesList sources={sources} labels={labels} />
+        ) : (
+          <SourcesTable sources={sources} labels={labels} />
+        ))}
     </div>
   );
 }
@@ -193,7 +216,17 @@ const pointDay = (p: TrendPoint) => (p.when ? day(p.when) : `Run ${p.id}`);
 const newText = (p: TrendPoint) => (p.newJobs == null ? "— new" : `${num(p.newJobs)} new`);
 
 /** One measure as bars, oldest to newest, each labelled with its value above and its date below. */
-function TrendBars({ label, points, value, format }: { label: string; points: TrendPoint[]; value: (p: TrendPoint) => number | null; format: (n: number) => string }) {
+function TrendBars({
+  label,
+  points,
+  value,
+  format,
+}: {
+  label: string;
+  points: TrendPoint[];
+  value: (p: TrendPoint) => number | null;
+  format: (n: number) => string;
+}) {
   const values = points.map(value);
   const known = values.filter((v): v is number => v != null);
   if (known.length < 2) return null;
@@ -300,7 +333,12 @@ function LastRun({ run, runs, labels }: { run: Run | undefined; runs: Run[]; lab
           ) : (
             <>
               <TrendBars label="Cost per run" points={points} value={(p) => p.cost} format={costText} />
-              <TrendBars label="New for users" points={points} value={(p) => p.newJobs} format={(n) => num(Math.round(n))} />
+              <TrendBars
+                label="New for users"
+                points={points}
+                value={(p) => p.newJobs}
+                format={(n) => num(Math.round(n))}
+              />
             </>
           )}
         </div>
@@ -315,8 +353,8 @@ function Totals({ stats }: { stats: Stats | null }) {
   return (
     <div class="run-totals">
       <p class="num">
-        <span class="caps">Last 30 days</span> {costText(stats.spend_30d_usd)} over {num(stats.runs_30d)} run{stats.runs_30d === 1 ? "" : "s"} ·{" "}
-        {num(stats.jobs_stored)} jobs stored (kept up to 90 days)
+        <span class="caps">Last 30 days</span> {costText(stats.spend_30d_usd)} over {num(stats.runs_30d)} run
+        {stats.runs_30d === 1 ? "" : "s"} · {num(stats.jobs_stored)} jobs stored (kept up to 90 days)
       </p>
       <p class="num boards-stat">
         <span class="caps">Company boards</span>{" "}
@@ -358,7 +396,10 @@ export function AdminRuns() {
 
   async function load(keepConflict = false) {
     const mine = latest.begin();
-    const [r, s] = await Promise.allSettled([request<Run[]>("GET", "/api/admin/runs?limit=20"), request<Stats>("GET", "/api/admin/stats")]);
+    const [r, s] = await Promise.allSettled([
+      request<Run[]>("GET", "/api/admin/runs?limit=20"),
+      request<Stats>("GET", "/api/admin/stats"),
+    ]);
     if (!alive.current || !latest.isCurrent(mine)) return;
     if (r.status === "fulfilled") {
       setRuns(r.value);
@@ -410,7 +451,11 @@ export function AdminRuns() {
   const next = stats?.next_run_at ? new Date(stats.next_run_at).getTime() - Date.now() : null;
   const schedule = stats
     ? [
-        next == null || Number.isNaN(next) ? null : next < 3600000 ? "Next run within the hour" : `Next run in ${Math.round(next / 3600000)} h (${formatStamp(stats.next_run_at!)})`,
+        next == null || Number.isNaN(next)
+          ? null
+          : next < 3600000
+            ? "Next run within the hour"
+            : `Next run in ${Math.round(next / 3600000)} h (${formatStamp(stats.next_run_at!)})`,
         `every ${stats.interval_hours} h`,
       ]
         .filter(Boolean)
@@ -431,7 +476,8 @@ export function AdminRuns() {
     </button>
   );
 
-  const summaryRow = (r: Run) => (r.error_summary && (r.status === "partial" || r.status === "failed") ? r.error_summary : null);
+  const summaryRow = (r: Run) =>
+    r.error_summary && (r.status === "partial" || r.status === "failed") ? r.error_summary : null;
 
   return (
     <div class="runs">
@@ -482,18 +528,37 @@ export function AdminRuns() {
                   <li key={r.id} class="run-card">
                     <div class="rc-head">
                       <span class="rc-when">
-                        {r.started_at ? `${day(r.started_at)}, ${clock(r.started_at)}` : "Queued"} <span class="muted">· {trigger(r.trigger)}</span>
+                        {r.started_at ? `${day(r.started_at)}, ${clock(r.started_at)}` : "Queued"}{" "}
+                        <span class="muted">· {trigger(r.trigger)}</span>
                       </span>
                       <span class={`st ${h.tone}`}>{h.label}</span>
                     </div>
                     {summary && <p class="err">{summary}</p>}
                     <dl class="rc-facts num">
-                      <div><dt>Cost</dt><dd>{costText(r.cost_usd)}</dd></div>
-                      <div><dt>New for users</dt><dd>{num(r.details?.funnel?.new_user_rows)}</dd></div>
-                      <div><dt>Classified</dt><dd>{num(r.jobs_classified)}</dd></div>
-                      <div><dt>Duration</dt><dd>{formatDuration(r.duration_seconds)}</dd></div>
-                      <div><dt>Fetched</dt><dd>{num(r.jobs_fetched)}</dd></div>
-                      <div><dt>Tokens in / out</dt><dd>{tokens(r)}</dd></div>
+                      <div>
+                        <dt>Cost</dt>
+                        <dd>{costText(r.cost_usd)}</dd>
+                      </div>
+                      <div>
+                        <dt>New for users</dt>
+                        <dd>{num(r.details?.funnel?.new_user_rows)}</dd>
+                      </div>
+                      <div>
+                        <dt>Classified</dt>
+                        <dd>{num(r.jobs_classified)}</dd>
+                      </div>
+                      <div>
+                        <dt>Duration</dt>
+                        <dd>{formatDuration(r.duration_seconds)}</dd>
+                      </div>
+                      <div>
+                        <dt>Fetched</dt>
+                        <dd>{num(r.jobs_fetched)}</dd>
+                      </div>
+                      <div>
+                        <dt>Tokens in / out</dt>
+                        <dd>{tokens(r)}</dd>
+                      </div>
                     </dl>
                     {toggleBtn(r, open)}
                     {open && <RunDetail run={r} labels={labels} phone id={`run-${r.id}-detail`} />}
@@ -508,12 +573,24 @@ export function AdminRuns() {
                   <tr>
                     <th scope="col">Started</th>
                     <th scope="col">Status</th>
-                    <th scope="col" class="n">Duration</th>
-                    <th scope="col" class="n">Fetched</th>
-                    <th scope="col" class="n">Classified</th>
-                    <th scope="col" class="n">New for users</th>
-                    <th scope="col" class="n">Tokens in / out</th>
-                    <th scope="col" class="n">Cost</th>
+                    <th scope="col" class="n">
+                      Duration
+                    </th>
+                    <th scope="col" class="n">
+                      Fetched
+                    </th>
+                    <th scope="col" class="n">
+                      Classified
+                    </th>
+                    <th scope="col" class="n">
+                      New for users
+                    </th>
+                    <th scope="col" class="n">
+                      Tokens in / out
+                    </th>
+                    <th scope="col" class="n">
+                      Cost
+                    </th>
                     <th scope="col">
                       <span class="vh">Details</span>
                     </th>
@@ -540,7 +617,11 @@ export function AdminRuns() {
                           </td>
                           <td>
                             <span class={`st ${h.tone}`}>{word}</span>
-                            {h.errors > 0 && h.tone !== "busy" && <span class={`st-sub tone-${h.tone}`}>{num(h.errors)} fetch error{h.errors === 1 ? "" : "s"}</span>}
+                            {h.errors > 0 && h.tone !== "busy" && (
+                              <span class={`st-sub tone-${h.tone}`}>
+                                {num(h.errors)} fetch error{h.errors === 1 ? "" : "s"}
+                              </span>
+                            )}
                           </td>
                           <td class="n">{formatDuration(r.duration_seconds)}</td>
                           <td class="n">{num(r.jobs_fetched)}</td>
@@ -575,7 +656,12 @@ export function AdminRuns() {
       )}
 
       {confirming && (
-        <ConfirmDialog title="Start a run now?" confirmLabel="Start run" onConfirm={() => void runNow()} onCancel={() => setConfirming(false)}>
+        <ConfirmDialog
+          title="Start a run now?"
+          confirmLabel="Start run"
+          onConfirm={() => void runNow()}
+          onCancel={() => setConfirming(false)}
+        >
           <p>A run takes about 80–95 minutes and spends OpenRouter credit.</p>
           {last && (
             <p class="num">
