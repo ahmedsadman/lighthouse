@@ -317,7 +317,7 @@ async def expand_variants(db: AsyncSession, ctx: RunContext) -> None:
     await _bounded(ctx, rows, expand_one)
 
 
-async def _bounded(ctx: RunContext, items: Sequence[T], handle: Callable[[T], Awaitable[None]]) -> None:
+async def _bounded[U](ctx: RunContext, items: Sequence[U], handle: Callable[[U], Awaitable[None]]) -> None:
     """Run `handle` over `items` with CLASSIFY_CONCURRENCY workers.
 
     A stop (ctx.stop_reason), or an unexpected error in any worker, stops taking new work; in-flight items finish,
@@ -753,7 +753,7 @@ async def gate_candidates(
         if not remote:
             description = prep(c.description)
             remote = remote_match(join_prepped(title, prep(c.location or ""), description))
-        facts = location_facts(c.title, c.location, lambda: c.description, remote)
+        facts = location_facts(c.title, c.location, lambda c=c: c.description, remote)
         if not any(location_keep(facts, idx.profiles[u]) for u in c.users):
             c.release_description()
             continue  # stays pending: a later run may have a user it fits

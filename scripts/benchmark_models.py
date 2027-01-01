@@ -299,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
     postings = load_postings()[: args.limit]
     est = estimate_cost(args.models, len(postings), prices)
     print(
-        f"{len(postings)} postings x {len(args.models)} models (assuming ~{EST_TOKENS_IN} in / {EST_TOKENS_OUT} out tokens each)"
+        f"{len(postings)} postings x {len(args.models)} models "
+        f"(assuming ~{EST_TOKENS_IN} in / {EST_TOKENS_OUT} out tokens each)"
     )
     print(f"reasoning: {args.reasoning}, provider sort: {args.provider_sort or 'OpenRouter default'}")
     for m, c in est.per_model.items():
