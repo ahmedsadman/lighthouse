@@ -30,6 +30,7 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - 'alembic.ini'
+              - 'bin/**'
               - '.github/workflows/**'
             frontend:
               - 'frontend/**'
