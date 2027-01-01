@@ -86,6 +86,16 @@ function Clamped({ text, id }: { text: string; id: string }) {
 
 const NOT_CAPTURED = "The posting's wording wasn't captured.";
 
+/** The quoted posted location already names (nearly) every allowed country: a "Remote from" row would repeat it. */
+function quoteListsScope(d: JobDetail): boolean {
+  if (d.remote_scope_type !== "countries" || !d.location_raw) return false;
+  const names = remoteScopeText("countries", d.remote_scope_values).split(" · ").filter(Boolean);
+  if (names.length === 0) return false;
+  const raw = d.location_raw.toLowerCase();
+  const hits = names.filter((n) => raw.includes(n.toLowerCase())).length;
+  return hits / names.length >= 0.8;
+}
+
 /** Remote jobs open to a list of countries often repeat that list as their locations: show it once. */
 function repeatsScope(d: JobDetail): boolean {
   if (d.remote_scope_type !== "countries") return false;
@@ -168,7 +178,7 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
 
       {detail && (
         <div class="jd-ev">
-          <h2 class="caps">From the posting</h2>
+          <h2 class="caps">{!remote && quotes.length === 0 && ev?.listed_with_visa ? `From ${job.source_label}` : "From the posting"}</h2>
           {remote ? (
             detail.location_raw ? (
               <Clamped key={job.id} text={detail.location_raw} id={`jd-ev-${job.id}`} />
@@ -178,7 +188,7 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
           ) : quotes.length > 0 ? (
             quotes.map((q) => <blockquote key={q}>“{q}”</blockquote>)
           ) : ev?.listed_with_visa ? (
-            <p class="jd-ev-none">{job.source_label} lists this job with visa sponsorship; the posting's own wording wasn't captured.</p>
+            <p class="jd-ev-none">{job.source_label} lists this job with visa sponsorship. The posting's own wording wasn't captured.</p>
           ) : (
             <p class="jd-ev-none">{NOT_CAPTURED}</p>
           )}
@@ -201,7 +211,7 @@ export function JobDetailPane({ row, detail, detailError, onRetry, residence, on
           <dt>Skills</dt>
           <dd>{(detail?.requirements ?? job.requirements).join(" · ") || <em>Not listed</em>}</dd>
         </div>
-        {remote && detail && (
+        {remote && detail && !quoteListsScope(detail) && (
           <div>
             <dt>Remote from</dt>
             <dd>

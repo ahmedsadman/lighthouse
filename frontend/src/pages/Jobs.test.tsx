@@ -421,6 +421,17 @@ test("detail: a remote job's posted location is the evidence, clamped with Show 
   expect(screen.queryByText("As posted")).toBeNull();
 });
 
+test("detail: the Remote from row is hidden when the quoted posting already lists the same countries", async () => {
+  const codes = ["AL", "AD", "AT", "BD", "BY", "BE", "BA", "BG"];
+  const raw = "Albania; Andorra; Austria; Bangladesh; Belarus; Belgium; Bosnia and Herzegovina; Bulgaria";
+  setup([job({ match_kind: "remote", badge: "your_region", remote_label: "your_region", remote_scope_type: "countries", remote_scope_count: 8 })], {
+    url: "/?job=1",
+    details: { 1: { work_mode: "remote", locations: [], location_raw: raw, remote_scope_type: "countries", remote_scope_values: codes, evidence: { relocation: null, visa: null } } },
+  });
+  await screen.findByText(`“${raw}”`);
+  expect(screen.queryByText("Remote from")).toBeNull();
+});
+
 test("detail: a short posted location needs no Show all", async () => {
   setup([job({ match_kind: "remote", badge: "worldwide", remote_label: "worldwide" })], {
     url: "/?job=1",
@@ -448,8 +459,9 @@ test("detail: a visa verdict from the source's own tag says where it comes from"
     url: "/?job=1",
     details: { 1: { evidence: { relocation: null, visa: null, listed_with_visa: true } } },
   });
-  const note = await screen.findByText(/Arbeitnow lists this job with visa sponsorship/);
-  expect(note.closest(".jd-ev")).toHaveTextContent("From the posting");
+  const note = await screen.findByText(/lists this job with visa sponsorship/);
+  expect(note.closest(".jd-ev")).toHaveTextContent("From Arbeitnow");
+  expect(note.closest(".jd-ev")).not.toHaveTextContent("From the posting");
   expect(screen.queryByText("The posting's wording wasn't captured.")).not.toBeInTheDocument();
 });
 
