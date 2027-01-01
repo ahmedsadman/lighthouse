@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     ats_dataset_url: str = ATS_DATASET_URL  # empty disables the automatic company-board import
     ats_dataset_refresh_days: int = 30
     fetch_concurrency: int = Field(default=1, ge=1)  # company boards fetched at once; 1 keeps memory lowest
+    # Set by the image (commit SHA in CI builds), empty locally; a deploy restarts a run the previous release stopped.
+    app_version: str = ""
 
     @field_validator("openrouter_reasoning")
     @classmethod

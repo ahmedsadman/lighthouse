@@ -11,6 +11,7 @@ import multiprocessing
 import os
 import signal
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Literal
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -58,6 +59,10 @@ class SchedulerState:
     running_run_id: int | None
     running_heartbeat: datetime | None
     last_scheduled_start: datetime | None
+    # Trigger of the latest run when a deploy stopped it (spec 5.2), else None; with the stopped run and its version.
+    restart_trigger: Literal["scheduled", "manual"] | None = None
+    restart_run_id: int | None = None
+    restart_stopped_by: str | None = None
 
 
 def decide(state: SchedulerState, now: datetime, interval: timedelta, stale_after: timedelta = STALE_AFTER) -> Action:
@@ -67,13 +72,17 @@ def decide(state: SchedulerState, now: datetime, interval: timedelta, stale_afte
         return ("wait",)
     if state.queued_run_id is not None:
         return ("start", state.queued_run_id, "manual")
+    if state.restart_trigger is not None:
+        return ("start", None, state.restart_trigger)
     last = state.last_scheduled_start
     if last is None or now >= last + interval:
         return ("start", None, "scheduled")
     return ("wait",)
 
 
-async def load_state(db: AsyncSession) -> SchedulerState:
+async def load_state(db: AsyncSession, app_version: str = "") -> SchedulerState:
+    """`app_version` is this worker's APP_VERSION: the latest run restarts when a worker of another release stopped
+    it (both versions non-empty); a reboot, a restart of the same release or an unversioned local worker does not."""
     running = (
         await db.execute(select(Run).where(Run.status == "running").order_by(Run.id).limit(1))
     ).scalar_one_or_none()
@@ -81,11 +90,17 @@ async def load_state(db: AsyncSession) -> SchedulerState:
     heartbeat = None
     if running is not None:
         heartbeat = running.heartbeat_at or running.started_at or running.queued_at
+    latest = (await db.execute(select(Run).order_by(Run.id.desc()).limit(1))).scalar_one_or_none()
+    stopped_by = latest.stopped_by_version if latest is not None else None
+    restart = latest if stopped_by and app_version and stopped_by != app_version else None
     return SchedulerState(
         queued_run_id=queued_id,
         running_run_id=running.id if running else None,
         running_heartbeat=heartbeat,
         last_scheduled_start=await last_scheduled_start(db),
+        restart_trigger=restart.trigger if restart else None,
+        restart_run_id=restart.id if restart else None,
+        restart_stopped_by=stopped_by if restart else None,
     )
 
 
@@ -159,14 +174,30 @@ async def _fail_if_queued(session_factory: async_sessionmaker[AsyncSession], run
 
 
 async def _fail_unless_finished(
-    session_factory: async_sessionmaker[AsyncSession], run_id: int, error_summary: str
+    session_factory: async_sessionmaker[AsyncSession],
+    run_id: int,
+    error_summary: str,
+    *,
+    claim_token: str | None = None,
+    stopped_by_version: str | None = None,
 ) -> None:
-    """Mark the run failed unless it already has a final status (the run process writes its own)."""
+    """Mark the run failed unless it already has a final status (the run process writes its own).
+
+    With `claim_token`, a running run is failed only if that token claimed it: during a deploy overlap another
+    worker's run process may own it. `stopped_by_version` (non-None) records that a worker shutdown stopped the run."""
+    active = Run.status.in_(("queued", "running"))
+    if claim_token is not None:
+        active = or_(Run.status == "queued", (Run.status == "running") & (Run.claimed_by == claim_token))
     async with session_factory() as db:
         result = await db.execute(
             update(Run)
-            .where(Run.id == run_id, Run.status.in_(("queued", "running")))
-            .values(status="failed", finished_at=clock.utcnow(), error_summary=error_summary)
+            .where(Run.id == run_id, active)
+            .values(
+                status="failed",
+                finished_at=clock.utcnow(),
+                error_summary=error_summary,
+                stopped_by_version=stopped_by_version,
+            )
         )
         await db.commit()
     if result.rowcount:
@@ -200,25 +231,33 @@ class ChildProcessRunner:
 
     A process that exits non-zero or is killed (e.g. by the kernel OOM killer) while its run has no final status gets
     the run marked failed. When `stop` is set, SIGTERM is forwarded to the process, which is killed if still alive
-    after `stop_grace` seconds. If the worker itself dies, the run's stale heartbeat is recovered later."""
+    after `stop_grace` seconds; the run then records `version` (this worker's APP_VERSION) as `stopped_by_version`.
+    If the worker itself dies, the run's stale heartbeat is recovered later.
+
+    Each attempt passes the process a fresh claim token; a running run is only failed here if that token claimed it."""
 
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
         *,
-        target: Callable[[int], None] | None = None,
+        target: Callable[[int, str], None] | None = None,
         context: BaseContext | None = None,
         stop_grace: float = STOP_GRACE_SECONDS,
         poll_seconds: float = 0.5,
+        version: str = "",
     ) -> None:
         self._session_factory = session_factory
+        self._version = version
         self._target = target or _run_in_child
         self._context = context or multiprocessing.get_context("spawn")
         self._stop_grace = stop_grace
         self._poll = poll_seconds
 
     async def __call__(self, run_id: int, stop: asyncio.Event) -> None:
-        proc = self._context.Process(target=self._target, args=(run_id,), name=f"lighthouse-run-{run_id}", daemon=True)
+        claim_token = uuid.uuid4().hex
+        proc = self._context.Process(
+            target=self._target, args=(run_id, claim_token), name=f"lighthouse-run-{run_id}", daemon=True
+        )
         proc.start()
         log.info("run %d started in process %s", run_id, proc.pid)
         stopped = False
@@ -244,7 +283,13 @@ class ChildProcessRunner:
             proc.close()
         log.info("run %d process exited with code %s", run_id, exitcode)
         if exitcode != 0:
-            await _fail_unless_finished(self._session_factory, run_id, exit_message(exitcode, stopped))
+            await _fail_unless_finished(
+                self._session_factory,
+                run_id,
+                exit_message(exitcode, stopped),
+                claim_token=claim_token,
+                stopped_by_version=self._version if stopped else None,
+            )
 
     async def _terminate(self, proc: BaseProcess, run_id: int) -> None:
         log.warning("stopping: forwarding SIGTERM to run %d (process %s)", run_id, proc.pid)
@@ -279,7 +324,7 @@ async def tick(
         if check_migrations and await migration_pending(db, migration_head):
             log.error("Database migration pending; not starting runs")
             return ("wait",)
-        state = await load_state(db)
+        state = await load_state(db, settings.app_version)
     interval = timedelta(hours=settings.poll_interval_hours)
     action = decide(state, clock.utcnow(), interval, stale_after)
     if action[0] == "recover":
@@ -287,6 +332,8 @@ async def tick(
     elif action[0] == "start":
         run_id = action[1]
         if run_id is None:
+            if state.restart_trigger is not None:
+                log.info("restarting run %d stopped by release %s", state.restart_run_id, state.restart_stopped_by)
             run_id = await _create_run(session_factory, action[2])
             if run_id is None:
                 return ("wait",)
@@ -308,7 +355,7 @@ async def run_forever(
 ) -> None:
     """Scheduler loop until `stop` is set. Runs execute in child processes unless another `runner` is given."""
     stop = stop or asyncio.Event()
-    runner = runner or ChildProcessRunner(session_factory)
+    runner = runner or ChildProcessRunner(session_factory, version=settings.app_version)
     head = alembic_head()
     while not stop.is_set():
         try:
@@ -341,8 +388,9 @@ def default_sources() -> list["Source"]:
     ]
 
 
-async def run_one(run_id: int) -> int:
-    """Execute one run with its own settings, engine, LLM client and sources. Returns the process exit code.
+async def run_one(run_id: int, claim_token: str | None = None) -> int:
+    """Execute one run with its own settings, engine, LLM client and sources, claiming it with `claim_token`.
+    Returns the process exit code.
 
     SIGTERM cancels the run; the worker that forwarded it then records the run as failed."""
     from lighthouse.pipeline.llm import LLMClient, make_llm_client
@@ -367,7 +415,13 @@ async def run_one(run_id: int) -> int:
         try:
             # None: another worker's run process claimed the run first; exit 0 so nobody marks that run failed.
             await execute_run(
-                session_factory, run_id, default_sources(), llm, settings, _heartbeat_for(session_factory, run_id)
+                session_factory,
+                run_id,
+                default_sources(),
+                llm,
+                settings,
+                _heartbeat_for(session_factory, run_id),
+                claim_token=claim_token,
             )
         except Exception as exc:  # execute_run logged it and marked a started run failed
             await _fail_if_queued(session_factory, run_id, exc)
@@ -379,11 +433,11 @@ async def run_one(run_id: int) -> int:
         await engine.dispose()
 
 
-def _run_in_child(run_id: int) -> None:
+def _run_in_child(run_id: int, claim_token: str) -> None:
     """Entry point of the spawned run process."""
     configure_logging()
     try:
-        code = asyncio.run(run_one(run_id))
+        code = asyncio.run(run_one(run_id, claim_token))
     except (asyncio.CancelledError, KeyboardInterrupt):
         log.warning("run %d stopped", run_id)
         code = 1

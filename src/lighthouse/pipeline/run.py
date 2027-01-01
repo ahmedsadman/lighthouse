@@ -41,8 +41,10 @@ async def execute_run(
     llm: LLMClient,
     settings: Settings,
     heartbeat: Callable[[], Awaitable[None]],
+    *,
+    claim_token: str | None = None,
 ) -> RunReport | None:
-    """Run the pipeline for an existing queued `runs` row.
+    """Run the pipeline for an existing queued `runs` row, claiming it with `claim_token` (stored in `claimed_by`).
 
     Returns None, leaving the row untouched, when the run is no longer queued (another worker claimed it). Unexpected
     errors are re-raised; once this call has claimed the run they also mark it failed. An error before or while
@@ -51,7 +53,7 @@ async def execute_run(
     claimed = False
     try:
         async with session_factory() as db:
-            if not await _start(db, ctx):
+            if not await _start(db, ctx, claim_token=claim_token):
                 log.info("run %d already claimed", run_id)
                 return None
             claimed = True
@@ -116,12 +118,13 @@ async def _pipeline(
     return report
 
 
-async def _start(db: AsyncSession, ctx: stages.RunContext) -> bool:
-    """Claim the run: queued -> running in one atomic UPDATE. False when it is no longer queued."""
+async def _start(db: AsyncSession, ctx: stages.RunContext, *, claim_token: str | None = None) -> bool:
+    """Claim the run: queued -> running (owned by `claim_token`) in one atomic UPDATE. False when it is no longer
+    queued."""
     result = await db.execute(
         update(Run)
         .where(Run.id == ctx.run_id, Run.status == "queued")
-        .values(status="running", started_at=ctx.now, heartbeat_at=ctx.now)
+        .values(status="running", started_at=ctx.now, heartbeat_at=ctx.now, claimed_by=claim_token)
     )
     await db.commit()
     if result.rowcount:

@@ -239,6 +239,12 @@ class Run(Base):
     cost_usd: Mapped[float] = mapped_column(Float, server_default="0", default=0.0)
     details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))  # funnel + per-source breakdown
     error_summary: Mapped[str | None] = mapped_column(Text)
+    # Non-NULL: a worker shutdown stopped the run; the value is that worker's APP_VERSION (possibly ""). A worker of a
+    # different, non-empty version restarts it (a deploy), spec 5.2.
+    stopped_by_version: Mapped[str | None] = mapped_column(Text)
+    # Token of the run process attempt that claimed the run (queued -> running); a stopping worker only fails a
+    # running run its own run process claimed.
+    claimed_by: Mapped[str | None] = mapped_column(Text)
 
 
 class UserJob(Base):
