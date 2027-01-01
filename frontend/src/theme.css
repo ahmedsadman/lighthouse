@@ -68,9 +68,6 @@
   --contours: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='56'%3E%3Cg fill='none' stroke='%2314324a' stroke-opacity='.09'%3E%3Cpath d='M-10 46 C120 34 260 54 420 40 S700 26 860 38 S1100 48 1260 38 S1480 30 1610 40'/%3E%3Cpath d='M-10 28 C140 18 300 36 470 24 S760 10 900 20 S1150 30 1300 20 S1500 12 1610 22'/%3E%3Cpath d='M-10 11 C160 3 330 17 520 7 S800 -3 940 5 S1180 14 1340 6 S1520 0 1610 6'/%3E%3C/g%3E%3C/svg%3E");
   --soundings: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='56'%3E%3Cg fill='%2314324a' fill-opacity='.11' font-family='serif' font-style='italic' font-size='9'%3E%3Ctext x='20' y='46'%3E14%3C/text%3E%3Ctext x='84' y='22'%3E11%3C/text%3E%3Ctext x='142' y='40'%3E9%3C/text%3E%3Ctext x='196' y='19'%3E12%3C/text%3E%3C/g%3E%3C/svg%3E");
 
-  --muted: var(--ink-2);
-  --red: var(--danger);
-  --radius-card: var(--radius);
 }
 
 * { box-sizing: border-box; }

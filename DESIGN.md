@@ -200,7 +200,7 @@ components:
 
 Lighthouse is a chart room for a job search. Every posting is plotted against where the person lives and where they would go, and the verdict is the one thing on the sheet printed in colour. The ground is blue-white chart paper, the work surfaces are white, and every word, rule and control is engraved in one deep navy ink. Colour is not decoration here; it is the answer to the only question the product exists to settle: can I take this job?
 
-The room is quiet and dense in the way a well-kept chart is dense: hairline rules instead of boxes, tracked condensed small caps for labels, tabular figures for numbers, italic for the soft voice (company names, run status, evidence quotes). The single atmospheric touch is a faint sounding texture, contour lines and depth numerals, printed in the shallows band of the top bar and the auth header band, nowhere else. The product refuses the category default of a pill-covered SaaS table: no badges, no pills, no glyph marks beside verdicts, no coloured chrome.
+The room is quiet and dense in the way a well-kept chart is dense: hairline rules instead of boxes, tracked condensed small caps for labels, tabular figures for numbers, italic for the soft voice (company names, run status, evidence quotes). The single atmospheric touch is a faint sounding texture, contour lines and depth numerals, printed in the shallows band of the top bar and in a thin strip across the top of the auth header band, nowhere else and never behind text. The product refuses the category default of a pill-covered SaaS table: no badges, no pills, no glyph marks beside verdicts, no coloured chrome.
 
 It is phone first. On a phone the list is a single column of three-line entries with a bottom tab bar; from 960px the list becomes a 440px pane on the page's left edge and the detail opens beside it on a raised pane, the verdict set as a 32px coloured headline.
 
@@ -329,7 +329,7 @@ Radio cards: white, Control Edge border, 8px radius; hover ink border; checked i
 A three-line entry on a 22px gutter: a new-job 8px ink dot in the gutter, then title (700, drops to 400 once seen) and italic company, then the coloured verdict line, then the condensed meta line (seen state, years, date, source, skills in Ink Tertiary). Hairline rule between entries. Hover Raised Pane; selected entry white with a 2px inset ink frame. Loading dims the feed to 50% opacity; skeleton entries use shallows bars.
 
 ### Job detail (signature)
-Job title (Headline), "Company · where" line, then a hairline and the verdict as a 32px condensed headline in its ink, an optional note, the evidence block (Label Caps "From the posting", italic 16px quote on a 2px ink left rule, clamped to 3 lines with a "Show all" link button), a facts list (128px caps terms, 104px on phones, hairline rows, long lists folded with "and N more"), then actions (Open posting primary, Mark seen/unseen secondary), a "How verdicts are checked" link and the keyboard legend in kbd keys.
+Job title (Headline), "Company · where" line, then a hairline and the verdict as a 32px condensed headline in its ink, an optional note, the evidence block (Label Caps "From the posting", or the source's own name such as "From Arbeitnow" when a visa verdict rests on the source's visa tag with no quoted sentence; italic 16px quote on a 2px ink left rule, clamped to 3 lines with a "Show all" link button), a facts list (128px caps terms, 104px on phones, hairline rows, long lists folded with "and N more"; a remote job's "Remote from" row is dropped when the quoted posted location already lists the same countries, so a list is never shown twice), then actions (Open posting primary, Mark seen/unseen secondary), a "How verdicts are checked" link and the keyboard legend in kbd keys.
 
 ### Navigation
 - **Top bar:** shallows band with contour texture, 56px, hairline bottom. Wordmark, nav links (600, Ink Secondary; current ink with a 3px bar under it), the open middle printing depth numerals only where a whole 240px tile fits, italic run status, 32px ink avatar in a 44px button.
@@ -354,7 +354,7 @@ A white or state-washed strip, hairline or state-line border, 8px radius, 12px 1
 - **Do** use tracked condensed small caps (13px, 700, 0.12em) for labels that name the content beneath them: fact terms, table headers, section labels.
 - **Do** give every control a 44px target and a 2px ink focus outline at 2px offset.
 - **Do** use tabular sans figures for every number.
-- **Do** keep the sounding texture inside the shallows band (top bar, auth header) and depth numerals to whole tiles in the top bar's open middle.
+- **Do** keep the sounding texture inside the shallows band (the top bar, and an 18px contour strip at the top of the auth header, above the wordmark), never behind text, and depth numerals to whole tiles in the top bar's open middle.
 - **Do** respect reduced motion: the skeleton stops pulsing and the spinner slows to 2.4s.
 
 ### Don't:

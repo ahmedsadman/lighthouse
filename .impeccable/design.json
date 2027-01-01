@@ -541,7 +541,7 @@
   ],
   "narrative": {
     "northStar": "The Chart Room",
-    "overview": "Lighthouse is a chart room for a job search. Every posting is plotted against where the person lives and where they would go, and the verdict is the one thing on the sheet printed in colour. The ground is blue-white chart paper, the work surfaces are white, and every word, rule and control is engraved in one deep navy ink. Colour is not decoration here; it is the answer to the only question the product exists to settle: can I take this job?\n\nThe room is quiet and dense in the way a well-kept chart is dense: hairline rules instead of boxes, tracked condensed small caps for labels, tabular figures for numbers, italic for the soft voice (company names, run status, evidence quotes). The single atmospheric touch is a faint sounding texture, contour lines and depth numerals, printed in the shallows band of the top bar and the auth header band, nowhere else. The product refuses the category default of a pill-covered SaaS table: no badges, no pills, no glyph marks beside verdicts, no coloured chrome.\n\nIt is phone first. On a phone the list is a single column of three-line entries with a bottom tab bar; from 960px the list becomes a 440px pane on the page's left edge and the detail opens beside it on a raised pane, the verdict set as a 32px coloured headline.",
+    "overview": "Lighthouse is a chart room for a job search. Every posting is plotted against where the person lives and where they would go, and the verdict is the one thing on the sheet printed in colour. The ground is blue-white chart paper, the work surfaces are white, and every word, rule and control is engraved in one deep navy ink. Colour is not decoration here; it is the answer to the only question the product exists to settle: can I take this job?\n\nThe room is quiet and dense in the way a well-kept chart is dense: hairline rules instead of boxes, tracked condensed small caps for labels, tabular figures for numbers, italic for the soft voice (company names, run status, evidence quotes). The single atmospheric touch is a faint sounding texture, contour lines and depth numerals, printed in the shallows band of the top bar and in a thin strip across the top of the auth header band, nowhere else and never behind text. The product refuses the category default of a pill-covered SaaS table: no badges, no pills, no glyph marks beside verdicts, no coloured chrome.\n\nIt is phone first. On a phone the list is a single column of three-line entries with a bottom tab bar; from 960px the list becomes a 440px pane on the page's left edge and the detail opens beside it on a raised pane, the verdict set as a 32px coloured headline.",
     "keyCharacteristics": [
       "Navy ink on blue-white chart paper; white for work surfaces, a raised near-white for panes.",
       "Verdict colour by kind, in vivid inks, and no other hue in the user's path.",
@@ -588,7 +588,7 @@
       "**Do** use tracked condensed small caps (13px, 700, 0.12em) for labels that name the content beneath them: fact terms, table headers, section labels.",
       "**Do** give every control a 44px target and a 2px ink focus outline at 2px offset.",
       "**Do** use tabular sans figures for every number.",
-      "**Do** keep the sounding texture inside the shallows band (top bar, auth header) and depth numerals to whole tiles in the top bar's open middle.",
+      "**Do** keep the sounding texture inside the shallows band (the top bar, and an 18px contour strip at the top of the auth header, above the wordmark), never behind text, and depth numerals to whole tiles in the top bar's open middle.",
       "**Do** respect reduced motion: the skeleton stops pulsing and the spinner slows to 2.4s."
     ],
     "donts": [
@@ -604,6 +604,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "6de63f02d29d881360126a62910b9ef85dada6fd95997621359538e88fd81b56"
+    "digest": "3599046312b0b7e850e732c7f1c5baba84e169296192712b91771674f9cfbbb0"
   }
 }
