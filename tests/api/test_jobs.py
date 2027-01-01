@@ -177,7 +177,7 @@ async def test_row_shape_and_fallbacks(client, make_user, session):
     # no source date: the first-seen date is sent, flagged approximate
     assert items[b.id]["location"] == "FR" and items[b.id]["posted_at"].startswith("2026-12-20T09:00:00")
     assert items[c.id]["company"] == "Raw Co" and items[c.id]["location"] == "Somewhere"
-    assert items[c.id]["requirements"] == [] and items[c.id]["source_label"] == "HN Hiring"
+    assert items[c.id]["requirements"] == [] and items[c.id]["source_label"] == "Hacker News"
     assert items[d.id]["location"] == ""
 
 

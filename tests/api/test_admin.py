@@ -256,3 +256,12 @@ async def test_login_marks_user_online(client, make_user, session, fixed_now):
     fixed_now.advance(minutes=7, seconds=1)
     rows = {x["email"]: x for x in (await client.get("/api/admin/users")).json()}
     assert rows["admin@example.com"]["online"] is False
+
+
+async def test_stats_share_the_source_labels_with_jobs(client, make_user):
+    from lighthouse.api.source_labels import SOURCE_LABELS
+
+    await login(client, make_user)
+    labels = (await client.get("/api/admin/stats")).json()["source_labels"]
+    assert labels == SOURCE_LABELS
+    assert labels["wwr"] == "We Work Remotely" and labels["hn"] == "Hacker News"

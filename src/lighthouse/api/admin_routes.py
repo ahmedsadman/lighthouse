@@ -5,6 +5,7 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lighthouse import clock, scheduling
+from lighthouse.api.source_labels import SOURCE_LABELS
 from lighthouse.auth.deps import get_db, get_or_404, require_admin
 from lighthouse.models import Job, Run, SearchLocation, SearchTitle, Session, TitleChip, User
 from lighthouse.pipeline.boards import board_stats
@@ -186,4 +187,5 @@ async def stats(request: Request, db: AsyncSession = Depends(get_db), _: User = 
         "runs_30d": runs,
         "jobs_stored": jobs,
         "boards": await board_stats(db, now, settings.ats_dataset_url),
+        "source_labels": SOURCE_LABELS,
     }

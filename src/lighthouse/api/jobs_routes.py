@@ -8,25 +8,13 @@ from sqlalchemy.orm import defer
 
 from lighthouse import clock
 from lighthouse.api.schemas import JobDetail, JobEvidence, JobIdsIn, JobIdsOut, JobPlace, JobRow, JobsOut
+from lighthouse.api.source_labels import SOURCE_LABELS
 from lighthouse.auth.deps import get_db, get_or_404, require_active
 from lighthouse.matching import geo
 from lighthouse.models import Job, Run, SearchLocation, User, UserJob
 from lighthouse.sources.base import ARBEITNOW_VISA_TAG
 
 router = APIRouter(prefix="/api/jobs")
-
-SOURCE_LABELS = {
-    "greenhouse": "Greenhouse",
-    "ashby": "Ashby",
-    "lever": "Lever",
-    "hn": "HN Hiring",
-    "wwr": "We Work Remotely",
-    "remoteok": "RemoteOK",
-    "remotive": "Remotive",
-    "himalayas": "Himalayas",
-    "arbeitnow": "Arbeitnow",
-    "jobicy": "Jobicy",
-}
 
 
 Targets = list[tuple[str, str | None]]
