@@ -9,3 +9,4 @@ __pycache__/
 .pytest_cache/
 scripts/benchmark_results/
 backups/
+.impeccable/review/

@@ -1,0 +1,609 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2027-01-01T10:39:15+00:00",
+  "title": "Design System: Lighthouse",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Chart Paper",
+        "canonical": "#eef4f6",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242526",
+          "#404243",
+          "#5f6263",
+          "#7f8384",
+          "#a1a6a7",
+          "#c5cacc",
+          "#eaf0f2"
+        ]
+      },
+      "shallows": {
+        "role": "neutral",
+        "displayName": "Shallows",
+        "canonical": "#d7e6ea",
+        "tonalRamp": [
+          "#090c0d",
+          "#212627",
+          "#3d4345",
+          "#5b6365",
+          "#7b8487",
+          "#9ca7ab",
+          "#beccd0",
+          "#e3f2f5"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "bar": {
+        "role": "neutral",
+        "displayName": "Raised Pane",
+        "canonical": "#f6f9fa",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242525",
+          "#414242",
+          "#606162",
+          "#818383",
+          "#a3a5a6",
+          "#c7c9ca",
+          "#eceff0"
+        ]
+      },
+      "ink": {
+        "role": "primary",
+        "displayName": "Engraving Ink",
+        "canonical": "#14324a",
+        "tonalRamp": [
+          "#000c1e",
+          "#0a273d",
+          "#29455c",
+          "#4b647b",
+          "#6e859a",
+          "#93a8ba",
+          "#baccdc",
+          "#e2f1fe"
+        ]
+      },
+      "ink-deep": {
+        "role": "primary",
+        "displayName": "Deep Ink",
+        "canonical": "#0d2436",
+        "tonalRamp": [
+          "#000c1b",
+          "#102739",
+          "#304456",
+          "#516474",
+          "#738594",
+          "#98a7b5",
+          "#becbd6",
+          "#e6f0f9"
+        ]
+      },
+      "ink-2": {
+        "role": "primary",
+        "displayName": "Ink Secondary",
+        "canonical": "#3f5a6e",
+        "tonalRamp": [
+          "#000d18",
+          "#132736",
+          "#2d4557",
+          "#4a6578",
+          "#6e8698",
+          "#92a8b9",
+          "#b8ccdb",
+          "#e0f1fe"
+        ]
+      },
+      "ink-3": {
+        "role": "primary",
+        "displayName": "Ink Tertiary",
+        "canonical": "#546d80",
+        "tonalRamp": [
+          "#020c16",
+          "#162733",
+          "#304554",
+          "#4c6577",
+          "#6e8698",
+          "#93a8b9",
+          "#b9ccdb",
+          "#e0f1ff"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Control Edge",
+        "canonical": "#6a8494",
+        "tonalRamp": [
+          "#030d13",
+          "#182730",
+          "#324550",
+          "#4e6573",
+          "#6d8696",
+          "#91a9b8",
+          "#b7cdda",
+          "#def2fe"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Hairline Rule",
+        "canonical": "#c6d8de",
+        "tonalRamp": [
+          "#080c0d",
+          "#202628",
+          "#3b4446",
+          "#596367",
+          "#788589",
+          "#99a8ad",
+          "#bbcdd2",
+          "#e1f2f8"
+        ]
+      },
+      "underline": {
+        "role": "neutral",
+        "displayName": "Underline Blue",
+        "canonical": "#9fb6c1",
+        "tonalRamp": [
+          "#060c10",
+          "#1d272b",
+          "#37444a",
+          "#54646c",
+          "#73868f",
+          "#93a9b3",
+          "#b7cdd8",
+          "#def2fc"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Selection",
+        "canonical": "#b9d3dc",
+        "tonalRamp": [
+          "#060c0e",
+          "#1d272a",
+          "#384449",
+          "#55646a",
+          "#73868c",
+          "#93a9b1",
+          "#b5ced7",
+          "#dbf3fc"
+        ]
+      },
+      "trend-bar": {
+        "role": "neutral",
+        "displayName": "Trend Bar",
+        "canonical": "#8da6b3",
+        "tonalRamp": [
+          "#050c11",
+          "#1b272d",
+          "#35454c",
+          "#52646e",
+          "#708691",
+          "#91a9b6",
+          "#b6cdd9",
+          "#def2fd"
+        ]
+      },
+      "visa": {
+        "role": "verdict",
+        "displayName": "Sponsor Magenta",
+        "canonical": "#c4006a",
+        "tonalRamp": [
+          "#20000b",
+          "#4a0024",
+          "#780b40",
+          "#ae115f",
+          "#da3b80",
+          "#fa6da3",
+          "#fdafc8",
+          "#fee8ee"
+        ]
+      },
+      "reloc": {
+        "role": "verdict",
+        "displayName": "Relocation Green",
+        "canonical": "#007a3a",
+        "tonalRamp": [
+          "#001102",
+          "#012e12",
+          "#005024",
+          "#15743b",
+          "#40975b",
+          "#6eb982",
+          "#9bdbaa",
+          "#c7ffd3"
+        ]
+      },
+      "remote": {
+        "role": "verdict",
+        "displayName": "Chart Blue",
+        "canonical": "#0060c7",
+        "tonalRamp": [
+          "#00072b",
+          "#002254",
+          "#003f87",
+          "#125eba",
+          "#3a81e1",
+          "#67a6fd",
+          "#a7ccff",
+          "#e5f0ff"
+        ]
+      },
+      "danger": {
+        "role": "state",
+        "displayName": "Danger",
+        "canonical": "#a1251b",
+        "tonalRamp": [
+          "#230000",
+          "#4e0000",
+          "#7f0905",
+          "#a83125",
+          "#c95c4e",
+          "#e98577",
+          "#fbb5aa",
+          "#fee9e5"
+        ]
+      },
+      "danger-deep": {
+        "role": "state",
+        "displayName": "Danger Deep",
+        "canonical": "#86190f",
+        "tonalRamp": [
+          "#220000",
+          "#4d0100",
+          "#7c1108",
+          "#9f3d30",
+          "#bf6457",
+          "#df8c7e",
+          "#feb4a7",
+          "#ffe9e5"
+        ]
+      },
+      "danger-bg": {
+        "role": "state",
+        "displayName": "Danger Wash",
+        "canonical": "#fbe9e7",
+        "tonalRamp": [
+          "#0d0a0a",
+          "#292423",
+          "#47403f",
+          "#685f5e",
+          "#8a7f7e",
+          "#afa1a0",
+          "#d5c5c3",
+          "#fceae8"
+        ]
+      },
+      "danger-line": {
+        "role": "state",
+        "displayName": "Danger Line",
+        "canonical": "#f0c4bf",
+        "tonalRamp": [
+          "#120807",
+          "#30211f",
+          "#503c3a",
+          "#745a57",
+          "#997a76",
+          "#c09b97",
+          "#e8bdb8",
+          "#fee9e6"
+        ]
+      },
+      "wait": {
+        "role": "state",
+        "displayName": "Wait",
+        "canonical": "#7a4f00",
+        "tonalRamp": [
+          "#160700",
+          "#362000",
+          "#5a3a05",
+          "#825714",
+          "#a27a45",
+          "#c29e6f",
+          "#e4c39a",
+          "#feebd4"
+        ]
+      },
+      "wait-bg": {
+        "role": "state",
+        "displayName": "Wait Wash",
+        "canonical": "#fbf1dc",
+        "tonalRamp": [
+          "#0d0b08",
+          "#27251f",
+          "#45423a",
+          "#666156",
+          "#888275",
+          "#aca495",
+          "#d1c8b6",
+          "#f7eed9"
+        ]
+      },
+      "wait-line": {
+        "role": "state",
+        "displayName": "Wait Line",
+        "canonical": "#ecd9ad",
+        "tonalRamp": [
+          "#0f0b03",
+          "#2b2416",
+          "#49412e",
+          "#6b6048",
+          "#8e8163",
+          "#b3a480",
+          "#d9c89e",
+          "#feedc6"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles: Admin, Settings, auth cards."
+      },
+      "verdict-headline": {
+        "displayName": "Verdict Headline",
+        "purpose": "The verdict in the job detail, coloured by kind."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Job title in the detail pane."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings in Settings, How it works, dialogs."
+      },
+      "title-sm": {
+        "displayName": "Title Small",
+        "purpose": "Default h2, legend terms, empty-state titles."
+      },
+      "entry-title": {
+        "displayName": "Entry Title",
+        "purpose": "Job title in a list entry; 400 once seen."
+      },
+      "verdict-line": {
+        "displayName": "Verdict Line",
+        "purpose": "Coloured verdict in a list entry; 600 when unknown."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Reading text."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Hints, notes, link buttons."
+      },
+      "label-caps": {
+        "displayName": "Label Caps",
+        "purpose": "Section labels, fact terms, table headers, the New since summary."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Third line of a job entry."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "LIGHTHOUSE in the top bar and auth band."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 8px 24px rgba(20, 50, 74, 0.16), 0 1px 3px rgba(20, 50, 74, 0.12)",
+        "purpose": "Menus, the filters sheet, the confirmation dialog."
+      },
+      {
+        "name": "lift",
+        "value": "0 1px 2px rgba(20, 50, 74, 0.18)",
+        "purpose": "Selected tab inside the segmented switch only."
+      },
+      {
+        "name": "scrim",
+        "value": "rgba(20, 50, 74, 0.36)",
+        "purpose": "Backdrop behind the sheet and dialogs."
+      },
+      {
+        "name": "selected-frame",
+        "value": "inset 0 0 0 2px #14324a",
+        "purpose": "Selected job entry."
+      },
+      {
+        "name": "focus",
+        "value": "outline: 2px solid #14324a; outline-offset: 2px",
+        "purpose": "Global focus-visible ring (inset -2 to -4px on tabs and entries)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "feed-dim",
+        "value": "opacity 0.2s ease-out",
+        "purpose": "List dims to 50% while a new query loads."
+      },
+      {
+        "name": "skeleton-pulse",
+        "value": "1.6s ease-in-out infinite (opacity to 0.55)",
+        "purpose": "Loading skeleton bars; disabled under reduced motion."
+      },
+      {
+        "name": "spinner",
+        "value": "0.8s linear infinite rotate",
+        "purpose": "Filters button and save state; slows to 2.4s under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "max-width: 719.98px"
+      },
+      {
+        "name": "tablet",
+        "value": "720px to 959.98px"
+      },
+      {
+        "name": "wide",
+        "value": "min-width: 960px"
+      },
+      {
+        "name": "coarse",
+        "value": "pointer: coarse"
+      }
+    ],
+    "layout": {
+      "pageMax": "1280px",
+      "readMax": "720px",
+      "listPane": "440px",
+      "detailMax": "640px",
+      "gutter": "24px (16px phone)",
+      "topbar": "56px",
+      "tabbar": "56px",
+      "touch": "44px"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one inked action per view, e.g. Open posting.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Open posting <svg class=\"ds-ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 17 17 7M8 7h9v9\"/></svg></button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;border-radius:8px;border:1px solid #6a8494;background:transparent;color:#14324a;font-family:'Barlow',system-ui,sans-serif;font-size:15px;font-weight:600;cursor:pointer;white-space:nowrap}.ds-btn-primary{background:#14324a;border-color:#14324a;color:#fff}.ds-btn-primary:hover{background:#0d2436}.ds-btn:focus-visible{outline:2px solid #14324a;outline-offset:2px}.ds-btn:active{transform:translateY(1px)}.ds-ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined ink button for the other actions.",
+      "html": "<button class=\"ds-btn2\">Mark unseen</button>",
+      "css": ".ds-btn2{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:8px;border:1px solid #6a8494;background:transparent;color:#14324a;font-family:'Barlow',system-ui,sans-serif;font-size:15px;font-weight:600;cursor:pointer}.ds-btn2:hover{background:#fff}.ds-btn2:focus-visible{outline:2px solid #14324a;outline-offset:2px}.ds-btn2:active{background:#eef4f6}.ds-btn2:disabled{background:#eef4f6;border-color:#c6d8de;color:#546d80;cursor:default}"
+    },
+    {
+      "name": "Segmented Kind Switch",
+      "kind": "nav",
+      "refersTo": "segmented",
+      "description": "All / Move abroad / Remote, the selected tab a white lifted inset.",
+      "html": "<div class=\"ds-seg\" role=\"group\"><button aria-pressed=\"true\">All</button><button aria-pressed=\"false\">Move abroad</button><button aria-pressed=\"false\">Remote</button></div>",
+      "css": ".ds-seg{display:grid;grid-template-columns:.7fr 1.4fr 1fr;width:290px;border-radius:10px;background:#d7e6ea}.ds-seg button{position:relative;isolation:isolate;min-height:44px;padding:0 8px;border:0;border-radius:10px;background:none;color:#3f5a6e;font-family:'Barlow',system-ui,sans-serif;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}.ds-seg button::before{content:'';position:absolute;inset:3px;z-index:-1;border-radius:7px}.ds-seg button:hover{color:#14324a}.ds-seg button[aria-pressed=true]{color:#14324a}.ds-seg button[aria-pressed=true]::before{background:#fff;box-shadow:0 1px 2px rgba(20,50,74,.18)}.ds-seg button:focus-visible{outline:2px solid #14324a;outline-offset:-2px}.ds-seg button:active{color:#14324a}"
+    },
+    {
+      "name": "Search Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "44px white field with a Control Edge border; focus ring on the wrapper.",
+      "html": "<label class=\"ds-search\"><svg class=\"ds-ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg><input placeholder=\"Search title or company\"></label>",
+      "css": ".ds-search{display:flex;align-items:center;gap:8px;min-height:44px;width:320px;padding:0 12px;border:1px solid #6a8494;border-radius:8px;background:#fff;color:#3f5a6e}.ds-search:hover{border-color:#14324a}.ds-search:focus-within{outline:2px solid #14324a;outline-offset:2px}.ds-search input{flex:1;min-width:0;min-height:42px;border:0;padding:0;background:transparent;color:#14324a;outline:none;font-family:'Barlow',system-ui,sans-serif;font-size:15px}.ds-search input::placeholder{color:#546d80}.ds-search input:focus-visible{outline:none}.ds-search:active{border-color:#14324a}.ds-ic{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}"
+    },
+    {
+      "name": "Job Entry",
+      "kind": "custom",
+      "refersTo": "job-entry",
+      "description": "Signature three-line list entry: title and company, coloured verdict, condensed meta.",
+      "html": "<a class=\"ds-job\" href=\"#\"><span class=\"ds-mark\"><span class=\"ds-dot\"></span></span><span class=\"ds-t\"><b>Front End Software Engineer</b> <i>Jane Street</i></span><span class=\"ds-v ds-visa\">Visa sponsored · London, UK</span><span class=\"ds-meta\">Yesterday · Arbeitnow · CSS · DOM · +4 skills</span></a><a class=\"ds-job ds-seen\" href=\"#\" aria-current=\"true\"><span class=\"ds-mark\"></span><span class=\"ds-t\"><b>Senior Full Stack Engineer</b> <i>Hupo</i></span><span class=\"ds-v ds-remote\">Remote · 59 countries incl. Bangladesh</span><span class=\"ds-meta\">Seen · 6+ yrs · Yesterday · Himalayas</span></a>",
+      "css": ".ds-job{display:grid;grid-template-columns:22px minmax(0,1fr);row-gap:3px;width:420px;padding:13px 16px 14px 12px;border-bottom:1px solid #c6d8de;background:#eef4f6;color:#14324a;text-decoration:none;font-family:'Barlow',system-ui,sans-serif;}.ds-job>*{grid-column:2;min-width:0}.ds-mark{grid-column:1!important;grid-row:1;display:flex;justify-content:center;padding-top:7px}.ds-dot{width:8px;height:8px;border-radius:50%;background:#14324a}.ds-t{font-size:16px;line-height:1.25}.ds-t i{font-size:15px;color:#3f5a6e}.ds-seen .ds-t b{font-weight:400}.ds-v{font-size:15px;line-height:1.3;font-weight:700}.ds-visa{color:#c4006a}.ds-reloc{color:#007a3a}.ds-remote{color:#0060c7}.ds-meta{font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:13px;font-weight:500;line-height:1.3;letter-spacing:.02em;color:#3f5a6e}.ds-job:hover{background:#f6f9fa}.ds-job:focus-visible{outline:2px solid #14324a;outline-offset:-3px}.ds-job:active{background:#fff}.ds-job[aria-current=true]{background:#fff;box-shadow:inset 0 0 0 2px #14324a}"
+    },
+    {
+      "name": "Verdict Headline",
+      "kind": "custom",
+      "refersTo": "verdict-headline",
+      "description": "Detail-pane verdict as a 32px condensed headline in its kind's ink, with the evidence quote.",
+      "html": "<div class=\"ds-jd\"><p class=\"ds-vh\" style=\"color:#0060c7\">Remote · 59 countries incl. Bangladesh</p><div class=\"ds-ev\"><h2>From the posting</h2><blockquote>“Albania; Andorra; Austria; Bangladesh; Belarus; Belgium…”</blockquote></div></div>",
+      "css": ".ds-jd{width:520px;padding:0 0 8px;background:#f6f9fa;color:#14324a;font-family:'Barlow',system-ui,sans-serif;}.ds-vh{margin:0;padding-top:20px;border-top:1px solid #c6d8de;font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:32px;font-weight:600;line-height:1.1;letter-spacing:.01em}.ds-ev{margin-top:20px;padding:2px 0 2px 16px;border-left:2px solid #14324a}.ds-ev h2{margin:0;font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#3f5a6e}.ds-ev blockquote{margin:4px 0 0;font-size:16px;font-style:italic;line-height:1.4}"
+    },
+    {
+      "name": "Top Bar",
+      "kind": "nav",
+      "refersTo": "topbar",
+      "description": "Shallows band with contour texture, condensed wordmark, ink-bar current tab, italic run status.",
+      "html": "<header class=\"ds-top\"><a class=\"ds-wm\" href=\"#\">Lighthouse</a><nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Jobs</a><a href=\"#\">Settings</a><a href=\"#\">Admin</a></nav><p class=\"ds-run\">Updated 17h ago · next in 29h</p><span class=\"ds-av\">A</span></header>",
+      "css": ".ds-top{display:flex;align-items:center;gap:32px;height:56px;padding:0 16px 0 24px;background:#d7e6ea;border-bottom:1px solid #c6d8de;color:#14324a;font-family:'Barlow',system-ui,sans-serif;}.ds-wm{font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:20px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#14324a;text-decoration:none}.ds-nav{display:flex;align-self:stretch}.ds-nav a{position:relative;display:flex;align-items:center;padding:0 12px;min-width:44px;font-weight:600;color:#3f5a6e;text-decoration:none}.ds-nav a:hover{color:#14324a}.ds-nav a:focus-visible{outline:2px solid #14324a;outline-offset:-4px}.ds-nav a:active{color:#14324a}.ds-nav a[aria-current=page]{color:#14324a}.ds-nav a[aria-current=page]::after{content:'';position:absolute;left:12px;right:12px;bottom:-1px;height:3px;border-radius:3px 3px 0 0;background:#14324a}.ds-run{margin:0 0 0 auto;font-style:italic;font-size:13px;color:#3f5a6e}.ds-av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#14324a;color:#fff;font-weight:600;font-size:13px}"
+    },
+    {
+      "name": "Card with Status",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "White hairline card, caps label, status as a dot and a word (never a pill).",
+      "html": "<section class=\"ds-card\"><h2>Last run</h2><p class=\"ds-st ds-warn\">OK · 229 fetch errors</p><p class=\"ds-when\">Started Dec 31, 21:20 · Scheduled</p></section>",
+      "css": ".ds-card{width:360px;padding:20px 24px;background:#fff;border:1px solid #c6d8de;border-radius:8px;color:#14324a;font-family:'Barlow',system-ui,sans-serif;}.ds-card h2{margin:0 0 8px;font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#3f5a6e}.ds-st{display:flex;align-items:center;gap:8px;margin:0;font-family:'Barlow Condensed','Barlow',system-ui,sans-serif;font-size:24px;font-weight:700;letter-spacing:.01em}.ds-st::before{content:'';width:10px;height:10px;border-radius:50%;background:currentColor}.ds-warn{color:#7a4f00}.ds-when{margin:4px 0 0;font-size:13px;color:#3f5a6e}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Chart Room",
+    "overview": "Lighthouse is a chart room for a job search. Every posting is plotted against where the person lives and where they would go, and the verdict is the one thing on the sheet printed in colour. The ground is blue-white chart paper, the work surfaces are white, and every word, rule and control is engraved in one deep navy ink. Colour is not decoration here; it is the answer to the only question the product exists to settle: can I take this job?\n\nThe room is quiet and dense in the way a well-kept chart is dense: hairline rules instead of boxes, tracked condensed small caps for labels, tabular figures for numbers, italic for the soft voice (company names, run status, evidence quotes). The single atmospheric touch is a faint sounding texture, contour lines and depth numerals, printed in the shallows band of the top bar and the auth header band, nowhere else. The product refuses the category default of a pill-covered SaaS table: no badges, no pills, no glyph marks beside verdicts, no coloured chrome.\n\nIt is phone first. On a phone the list is a single column of three-line entries with a bottom tab bar; from 960px the list becomes a 440px pane on the page's left edge and the detail opens beside it on a raised pane, the verdict set as a 32px coloured headline.",
+    "keyCharacteristics": [
+      "Navy ink on blue-white chart paper; white for work surfaces, a raised near-white for panes.",
+      "Verdict colour by kind, in vivid inks, and no other hue in the user's path.",
+      "Barlow for reading, Barlow Condensed for labels, verdict headlines and page titles.",
+      "Hairline rules and tonal layering; shadow only on things that float.",
+      "Honest words over marks: unknown verdicts stay in navy and say what is unknown."
+    ],
+    "rules": [
+      {
+        "name": "The One Colour Rule",
+        "body": "In the user's path (Jobs, Settings, How it works, auth), the only hue is a verdict ink. If anything other than a verdict or an error is coloured on those pages, it is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Colour By Kind Rule",
+        "body": "Verdict colour is chosen by kind, never by confidence or decoration: visa #c4006a, relocation #007a3a, remote #0060c7, unknown stays ink. The same colour appears on the list line, the detail headline and the How it works legend.",
+        "section": "colors"
+      },
+      {
+        "name": "The Operations Tone Rule",
+        "body": "Wait and Danger are state tones, not palette: they appear in Admin and in error messages only where the state is real, always paired with words.",
+        "section": "colors"
+      },
+      {
+        "name": "The Condensed Voice Rule",
+        "body": "Condensed letterforms speak for the chart (titles, verdict headline, labels, meta); Barlow speaks for reading. Never set a paragraph in Condensed.",
+        "section": "typography"
+      },
+      {
+        "name": "The 44 Rule",
+        "body": "Every interactive target is at least 44px in both dimensions, including link buttons (negative margins keep text flow), tag removers on coarse pointers, and steppers.",
+        "section": "layout"
+      },
+      {
+        "name": "The Floating Only Rule",
+        "body": "Cards, tables, entries and panes never carry a shadow; if it does not float over content, it has a hairline instead.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** print verdicts in their kind's ink (visa #c4006a, relocation #007a3a, remote #0060c7) and keep unknown verdicts in ink #14324a at weight 600 with words that say what is unknown.",
+      "**Do** set all other text and chrome in Engraving Ink and its two secondary steps (#3f5a6e, #546d80), with #546d80 only on paper or white.",
+      "**Do** separate with 1px #c6d8de hairlines and tonal steps (paper, white, #f6f9fa) instead of shadows or boxes.",
+      "**Do** use tracked condensed small caps (13px, 700, 0.12em) for labels that name the content beneath them: fact terms, table headers, section labels.",
+      "**Do** give every control a 44px target and a 2px ink focus outline at 2px offset.",
+      "**Do** use tabular sans figures for every number.",
+      "**Do** keep the sounding texture inside the shallows band (top bar, auth header) and depth numerals to whole tiles in the top bar's open middle.",
+      "**Do** respect reduced motion: the skeleton stops pulsing and the spinner slows to 2.4s."
+    ],
+    "donts": [
+      "**Don't** colour anything else in the user's path: no coloured buttons, links, icons, headers or backgrounds.",
+      "**Don't** add badges, pills or glyph marks (ticks, stars, flags) beside verdicts; the coloured words are the mark.",
+      "**Don't** use a monospace face for numbers or data.",
+      "**Don't** put shadows on cards, entries, tables or panes; Pop is for menus, the sheet and dialogs, Lift for the segmented tab only.",
+      "**Don't** use the Wait or Danger tones as decoration or without words.",
+      "**Don't** place a small-caps label above a headline as a kicker or eyebrow; caps labels name data, they never introduce a title.",
+      "**Don't** fade seen jobs below full contrast; seen state is shown by the title dropping to weight 400 and the word \"Seen\"."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "6de63f02d29d881360126a62910b9ef85dada6fd95997621359538e88fd81b56"
+  }
+}
